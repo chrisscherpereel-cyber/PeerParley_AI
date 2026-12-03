@@ -50,13 +50,22 @@ the points allocation automatically.
 
 ## 2. Grade adjustment (the ± %)
 ```
-multiplier      = 1 + B · A · Q · (pay_grade − 1)      # clamped to [1−cap, 1+cap]
+multiplier      = 1 + B · (peer_factor − 1)           # clamped to the caps
+                  (1 + B · A · Q · (peer_factor − 1)  # only if "Soften … weak" is on)
 individual      = team_score · multiplier
-grade_Δ (signed_pct) = individual − team_score         # rounded to your step
+grade_Δ (signed_pct) = individual − team_score        # rounded to your step
 ```
-- **Direction is guaranteed:** `pay_grade > 1` → **bonus (+)**, `< 1` → **deduction
-  (−)**, `= 1` → **0**. `A` and `Q` are both ≤ 1, so they can only *shrink* the
-  adjustment — never flip its sign.
+- **Direction is guaranteed:** `peer_factor > 1` → **bonus (+)**, `< 1` →
+  **deduction (−)**, `= 1` → **0**.
+- **Order is guaranteed (2.22.0):** within a team, a student with a lower peer
+  factor never gets a better grade than a teammate with a higher one. That was
+  not true while A and Q were applied: both are per-student, and students who
+  contribute little tend to get short comments ("did little"), so their Q — and
+  their deduction — shrank most. Measured: a student given 40% less than the
+  team average lost 2%, a teammate given 5% less lost 5%. A and Q are now
+  **reported, not applied**, unless *Soften adjustments when the evidence is
+  weak* is switched on under Advanced options (then any student left out of
+  order is flagged).
 - **B (sensitivity, default 1.0)** — how strongly peer input moves the grade.
 - **caps** — the bonus and the deduction are capped separately: *Maximum
   increase* defaults to **0%** (nobody rises above the team score) and *Maximum
@@ -128,6 +137,28 @@ max **10**), separate from the grade adjustment. Two methods, chosen on the
   | **10** | constructive: a specific, substantive comment (comment score ≥ 0.6) for at least half of their teammates |
 
   Each student's tier and the reason for it are shown on their report panel.
+
+## 5a. How each adjustment was reached, and what to review
+The instructor summary PDF has two pages for this, and the Results tab shows
+the same: **How each adjustment was reached** — for every student, what their
+teammates gave them, the team average, the peer factor, the formula with this
+evaluation's numbers, any cap, the rounding, and any override — and
+**Adjustments to review**, listing:
+
+| flag | when |
+|---|---|
+| Out of order | a teammate with a higher peer factor ended up with a lower score (possible only with the weights on, or after an override) |
+| One rater decides it | leaving out any single teammate's allocation would change the grade by a step or more |
+| One rater only | the adjustment rests on one teammate's allocation |
+| Raters disagreed | agreement A below 0.75 |
+| At the cap | the deduction was limited by the maximum decrease |
+| Large deduction | 20% or more |
+| Little written support | a deduction with no comments, or comment support Q below 0.30, behind it |
+| Borderline rounding | within half a point of rounding to a different step |
+| Self-view far above peers | rated themselves 1.5+ points above their team, with a deduction |
+| No peer input · Overridden | as named |
+
+Nothing on the list changes a grade; the override on a student's report does.
 
 ## 5b. Instructor overrides
 On *Results & reports → One student's report*, the grade adjustment and the

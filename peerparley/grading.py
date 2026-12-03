@@ -96,6 +96,15 @@ class GradeSettings:
     #   quality — continuous, from how substantive and specific each comment
     #             is (comments.score_comment), averaged over their teammates
     response_scoring: str = "rough"
+    # Shrink each adjustment by the student's agreement (A) and comment
+    # support (Q) weights. Off by default since 2.22.0: both are measured per
+    # student, so they could put a team out of order — a free-rider whose
+    # teammates wrote only "did little" (low Q) or split on them (low A) kept
+    # most of their grade while a teammate rated higher lost more. Off, the
+    # adjustment depends only on how far the student sits from their team's
+    # average, so a lower peer factor never earns a better grade; A and Q are
+    # still computed and shown as reasons to review an adjustment.
+    use_confidence_weights: bool = False
 
 
 def settings_from(data) -> "GradeSettings":
@@ -371,6 +380,12 @@ class StudentResult:
     response_Q: float = float("nan")        # comment-support of the feedback they gave
     response_points: int = 0                # points earned for their response quality
     response_note: str = ""                 # why (rough scoring), for the instructor
+    # ---- how the adjustment was reached (instructor report) ----
+    team_avg_received: float = float("nan")   # team's average $ received
+    raw_pct: float = float("nan")              # before caps and rounding, % of team score
+    capped_pct: float = float("nan")           # after caps, before rounding
+    weights_applied: bool = False              # A and Q were applied
+    concerns: List[str] = field(default_factory=list)  # filled by review_adjustments
     # ---- instructor overrides (see `apply_overrides`) ----
     # The computed values stay here so the instructor can always see what an
     # override replaced; the student's report shows only the final figures.
@@ -793,10 +808,13 @@ def compute(
             # Grade adjustment centred on the team average, scaled by sensitivity B,
             # then dampened by evaluator agreement A and comment support Q (both ≤ 1,
             # so they only shrink the adjustment — they never flip its sign).
-            raw_mult = 1 + settings.sensitivity_B * A * Q * (rel - 1)
+            weight = (A * Q) if settings.use_confidence_weights else 1.0
+            raw_mult = 1 + settings.sensitivity_B * weight * (rel - 1)
             mult = max(settings.min_multiplier, min(settings.max_multiplier, raw_mult))
             if no_peer_input:
-                mult = 1.0
+                raw_mult = mult = 1.0
+            raw_pct = (raw_mult - 1.0) * 100.0
+            capped_pct = (mult - 1.0) * 100.0
             # The rounding setting decides the grade, not just the label on it.
             # Rounding only the displayed delta meant a student could be told
             # "+5%" while the gradebook held 104.44 — two numbers for one
@@ -871,7 +889,10 @@ def compute(
                 confidential_comments=conf.get(k, []),
                 received_breakdown=[round(x, 1) for x in rec],
                 response_Q=(round(response_Q, 3) if not math.isnan(response_Q) else float("nan")),
-                response_points=rpts, response_note=rnote))
+                response_points=rpts, response_note=rnote,
+                team_avg_received=(round(team_avg, 2) if received_avgs else float("nan")),
+                raw_pct=round(raw_pct, 2), capped_pct=round(capped_pct, 2),
+                weights_applied=bool(settings.use_confidence_weights)))
         members.sort(key=lambda m: m.name.lower())
         results.append(TeamResult(team=team, members=members, team_score=ts))
 
@@ -928,6 +949,198 @@ def apply_overrides(teams: List[TeamResult],
                     m.response_points = max(0, p)
                     m.points_overridden = True
     return out
+
+
+# --------------------------------------------------------------------------- #
+# How each adjustment was reached, and which ones deserve a second look
+# --------------------------------------------------------------------------- #
+# Asked for (2.22.0) after a lower allocation produced a smaller deduction than
+# a higher one: "provide a detailed explanation of the grading adjustment in
+# the instructor report and note any adjustments that should cause concern."
+REVIEW_LARGE_DEDUCTION = -20.0   # % of the team score
+REVIEW_LOW_AGREEMENT = 0.75      # A below this: raters notably split
+REVIEW_LONE_RATER_STEP = 5.0     # one rater moves the adjustment this much
+REVIEW_THIN_SUPPORT = 0.30       # Q below this behind a deduction
+REVIEW_SELF_GAP = 1.5            # rated self this far above peers (7-pt scale)
+
+_SOURCE_WORDS = {
+    "allocation": "the $100 allocation",
+    "rating": "the four rating statements",
+    "ranking": "the forced ranking",
+    "combined": "the $100 allocation and the ratings together",
+}
+
+
+def _first(m: "StudentResult") -> str:
+    return (m.name or "").split(" ")[0] or m.name
+
+
+def _final_pct(m: "StudentResult") -> float:
+    return (m.signed_pct / m.team_score * 100.0) if m.team_score else m.signed_pct
+
+
+def _money(xs) -> str:
+    vals = [f"${x:g}" for x in xs]
+    if len(vals) <= 1:
+        return "".join(vals)
+    return ", ".join(vals[:-1]) + " and " + vals[-1]
+
+
+def explain_adjustment(m: "StudentResult", settings: Optional[GradeSettings] = None) -> str:
+    """The arithmetic behind one student's grade change, in sentences."""
+    st = settings or GradeSettings()
+    ts = m.team_score
+    final = _final_pct(m)
+    if m.no_peer_input:
+        text = (f"No teammate evaluated {_first(m)}, so there is nothing to "
+                f"adjust: the grade stays at the team score ({ts:g}).")
+    else:
+        parts = []
+        rec = [x for x in (m.received_breakdown or []) if x == x]
+        src = st.adjustment_source
+        if src == "allocation" and rec and m.team_avg_received == m.team_avg_received:
+            avg = sum(rec) / len(rec)
+            parts.append(
+                f"Teammates gave {_first(m)} {_money(rec)} — ${avg:.1f} on "
+                f"average, against a team average of ${m.team_avg_received:.1f}"
+                + (" (after correcting for easy and harsh graders)"
+                   if st.normalize_raters else "")
+                + f", so the peer factor is {m.peer_ratio:.2f}"
+                  f" (1.00 = exactly the team average).")
+        else:
+            parts.append(f"The peer factor from {_SOURCE_WORDS.get(src, src)} "
+                         f"is {m.peer_ratio:.2f} (1.00 = exactly the team "
+                         f"average).")
+        if m.weights_applied:
+            parts.append(
+                f"Adjustment = sensitivity {st.sensitivity_B:g} × agreement "
+                f"{m.A:.2f} × comment support {m.Q:.2f} × ({m.peer_ratio:.2f} − 1)"
+                f" = {m.raw_pct:+.1f}%.")
+        else:
+            parts.append(
+                f"Adjustment = sensitivity {st.sensitivity_B:g} × "
+                f"({m.peer_ratio:.2f} − 1) = {m.raw_pct:+.1f}%.")
+        lo = (st.min_multiplier - 1) * 100.0
+        hi = (st.max_multiplier - 1) * 100.0
+        if abs(m.capped_pct - m.raw_pct) > 0.05:
+            why = ("no increase above the team score is allowed"
+                   if m.capped_pct >= hi - 1e-9 and hi <= 0 else
+                   f"the caps are {lo:+g}% to {hi:+g}%")
+            parts.append(f"Capped at {m.capped_pct:+g}% ({why}).")
+        computed = (m.computed_signed_pct / ts * 100.0
+                    if m.adjustment_overridden and ts else final)
+        if abs(computed - m.capped_pct) > 0.05:
+            parts.append(f"Rounded to the {st.rounding_mode} {st.rounding_step}% "
+                         f"step: {m.capped_pct:+.1f}% → {computed:+g}%.")
+        text = " ".join(parts)
+        text += f" Score {ts + ts * computed / 100.0:g} of {ts:g}."
+    if m.adjustment_overridden:
+        text += (f" You overrode this to {final:+g}% — score "
+                 f"{m.individual_score:g}.")
+    return text
+
+
+def review_adjustments(teams: List["TeamResult"],
+                       settings: Optional[GradeSettings] = None) -> List["TeamResult"]:
+    """Fill each student's `concerns`: adjustments worth a second look.
+
+    Each concern is "Tag: sentence". Mutates and returns `teams` — call it on
+    copies (``apply_overrides`` returns copies), never on cached results.
+    """
+    st = settings or GradeSettings()
+    lo = (st.min_multiplier - 1) * 100.0
+    for t in teams:
+        for m in t.members:
+            m.concerns = []
+        members = list(t.members)
+        for m in members:
+            c: List[str] = []
+            first = _first(m)
+            final = _final_pct(m)
+            rec = [x for x in (m.received_breakdown or []) if x == x]
+            if m.no_peer_input:
+                c.append(f"No peer input: no teammate evaluated {first}; the "
+                         f"grade stays at the team score.")
+            # Out of order: a teammate rated higher ended up with a lower score.
+            for o in members:
+                if (o is not m and not o.no_peer_input and not m.no_peer_input
+                        and m.peer_ratio < o.peer_ratio - 1e-9
+                        and m.individual_score > o.individual_score + 1e-9):
+                    c.append(
+                        f"Out of order: teammates rated {o.name} higher (peer "
+                        f"factor {o.peer_ratio:.2f} vs {m.peer_ratio:.2f}), yet "
+                        f"{first} scored higher ({m.individual_score:g} vs "
+                        f"{o.individual_score:g}).")
+            if m.adjustment_overridden:
+                comp = (m.computed_signed_pct / m.team_score * 100.0
+                        if m.team_score else m.computed_signed_pct)
+                c.append(f"Overridden: you set the adjustment to {final:+g}% "
+                         f"(computed {comp:+g}%).")
+            if len(rec) >= 2 and m.A < REVIEW_LOW_AGREEMENT:
+                c.append(f"Raters disagreed: teammates gave {first} "
+                         f"{_money(rec)}.")
+            if (st.adjustment_source == "allocation" and len(rec) >= 3
+                    and m.team_avg_received == m.team_avg_received
+                    and m.team_avg_received > 0):
+                # Would the grade be different without any single rater?
+                # Then that one teammate decided it, which is worth knowing
+                # (a friend's or a rival's allocation can do this alone).
+                computed = ((m.computed_signed_pct if m.adjustment_overridden
+                             else m.signed_pct) / m.team_score * 100.0
+                            if m.team_score else final)
+                weight = (m.A * m.Q) if m.weights_applied else 1.0
+                for i, v in enumerate(rec):
+                    rest = rec[:i] + rec[i + 1:]
+                    without = sum(rest) / len(rest)
+                    rel_wo = without / m.team_avg_received
+                    raw_wo = st.sensitivity_B * weight * (rel_wo - 1.0) * 100.0
+                    capped_wo = min(max(raw_wo, lo),
+                                    (st.max_multiplier - 1) * 100.0)
+                    alt = _round_pct(capped_wo, int(st.rounding_step or 0),
+                                     st.rounding_mode) + 0.0
+                    if abs(alt - computed) >= REVIEW_LONE_RATER_STEP - 1e-9:
+                        c.append(
+                            f"One rater decides it: one teammate gave ${v:g} "
+                            f"while the others averaged ${without:.1f}. "
+                            f"Without that one allocation the adjustment would "
+                            f"be {alt:+g}% instead of {computed:+g}%.")
+                        break
+            if len(rec) == 1 and abs(final) > 1e-9:
+                c.append(f"One rater only: the adjustment rests on a single "
+                         f"teammate's allocation (${rec[0]:g}).")
+            if (not m.adjustment_overridden and m.raw_pct < lo - 0.05
+                    and abs(m.capped_pct - lo) < 0.05):
+                c.append(f"At the cap: the deduction was limited to {lo:+g}% "
+                         f"(uncapped {m.raw_pct:+.1f}%).")
+            if final <= REVIEW_LARGE_DEDUCTION + 1e-9:
+                c.append(f"Large deduction: {final:+g}% — worth checking "
+                         f"against the comments and the confidential notes.")
+            if final < 0 and (not any(x.strip() for x in m.public_comments)
+                              or (m.Q == m.Q and m.Q < REVIEW_THIN_SUPPORT)):
+                c.append(f"Little written support: the deduction rests mostly "
+                         f"on the numbers — teammates wrote little about "
+                         f"{first} (comment support {m.Q:.2f}).")
+            step = int(st.rounding_step or 0)
+            if (step > 1 and not m.adjustment_overridden and not m.no_peer_input):
+                a = _round_pct(m.capped_pct - 0.5, step, st.rounding_mode)
+                b = _round_pct(m.capped_pct + 0.5, step, st.rounding_mode)
+                if a != b:
+                    other = (a if abs(a - final) > 1e-9 else b) + 0.0
+                    c.append(f"Borderline rounding: {m.capped_pct:+.1f}% is "
+                             f"within half a point of rounding to {other:+g}% "
+                             f"instead of {final:+g}%.")
+            if (final < 0 and m.self_gap == m.self_gap
+                    and m.self_gap >= REVIEW_SELF_GAP):
+                c.append(f"Self-view far above peers: {first} rated themselves "
+                         f"{m.self_gap:.1f} points above their teammates' "
+                         f"view — they may dispute the deduction.")
+            m.concerns = c
+    return teams
+
+
+def concern_tags(m: "StudentResult") -> str:
+    """'Raters disagreed; Large deduction' — the short form for the table."""
+    return "; ".join(x.split(":", 1)[0] for x in (m.concerns or []))
 
 
 def override_summary(m: "StudentResult") -> str:
@@ -1037,16 +1250,18 @@ def adjustment_note(teams: List["TeamResult"],
 
     qs = [m.Q for m in members if m.Q == m.Q]
     spread = [m.pay_grade for m in members if m.pay_grade == m.pay_grade]
-    mean_q = (sum(qs) / len(qs)) if qs else 1.0
+    weighted = bool(settings.use_confidence_weights)
+    mean_q = ((sum(qs) / len(qs)) if qs else 1.0) if weighted else 1.0
     widest = max((abs(p - 1.0) for p in spread), default=0.0)
     implied = settings.sensitivity_B * mean_q * widest * 100.0
     step = int(settings.rounding_step or 0)
     bits = ["No student's grade moved from the team score."]
     bits.append(
         f"The furthest anyone sat from their team's average was "
-        f"{widest:.0%}, and written support averaged {mean_q:.2f}, so at "
-        f"sensitivity {settings.sensitivity_B:g} the largest adjustment this "
-        f"section could produce was about {implied:.1f}%")
+        f"{widest:.0%}"
+        + (f", and written support averaged {mean_q:.2f}" if weighted else "")
+        + f", so at sensitivity {settings.sensitivity_B:g} the largest "
+          f"adjustment this section could produce was about {implied:.1f}%")
     if step:
         bits.append(f"which rounds to 0 in {step}% steps.")
         if step > 1:
@@ -1176,13 +1391,17 @@ COLUMN_HELP: Dict[str, str] = {
                      "other, compared with how much raters in this section "
                      "agreed on average. 1.00 means as much or more; lower "
                      "means their raters were unusually split, so the "
-                     "adjustment is trusted less. Never below 0.50, and it "
-                     "only ever shrinks an adjustment — it cannot flip it.",
+                     "adjustment is trusted less. Never below 0.50. Since "
+                     "2.22.0 it changes the grade only if *Soften adjustments "
+                     "when the evidence is weak* is on; otherwise a low value "
+                     "is listed as a reason to review the adjustment.",
     "Q (support)": "How well the written comments about this student support "
                    "the numbers given for them, from 0 to 1, averaged over the "
-                   "comments they received. Like A, it only shrinks the "
-                   "adjustment. 1.00 for everyone means the survey collected "
-                   "no written feedback, so this dampener is switched off.",
+                   "comments they received. Like A, it changes the grade "
+                   "only if *Soften adjustments when the evidence is weak* is "
+                   "on; otherwise a low value behind a deduction is listed as "
+                   "a reason to review it. 1.00 for everyone means the survey "
+                   "collected no written feedback.",
     "Response Pts": "What the student earned for the feedback THEY wrote about "
                     "their teammates, out of the maximum on the Grading rules "
                     "tab. With quality scoring, averaged over every teammate "
@@ -1193,6 +1412,13 @@ COLUMN_HELP: Dict[str, str] = {
                     "teammates, 7 some feedback but not constructive, 10 "
                     "constructive. This is the only column about their own "
                     "effort as an evaluator.",
+    "Review": "Reasons to look at this student's adjustment again: out of "
+              "order with a teammate, raters who disagreed, one rater whose "
+              "allocation alone decides the grade, a single rater, the deduction cap, a large "
+              "deduction, little written support, borderline rounding, a "
+              "self-view far above the team's, no peer input, or an override. "
+              "Each is explained in full under Adjustments to review and in "
+              "the instructor summary PDF.",
     "Overridden": "Which of this student's figures you set by hand on their "
                   "report — the grade adjustment, the response points, or "
                   "both. The student's report shows only the final figures.",
@@ -1265,6 +1491,9 @@ def results_to_frame(teams: List[TeamResult]) -> pd.DataFrame:
                 # Blank for everyone means none were, and the results table
                 # then drops the column like any other constant one.
                 "Overridden": override_summary(m),
+                # Reasons to look at this adjustment again; see
+                # review_adjustments. Blank for everyone drops the column.
+                "Review": concern_tags(m),
             })
     return pd.DataFrame(rows)
 

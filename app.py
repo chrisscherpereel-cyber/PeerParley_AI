@@ -51,6 +51,8 @@ from peerparley.grading import (
     GradeSettings,
     settings_from,
     apply_overrides,
+    review_adjustments,
+    explain_adjustment,
     compute,
     adjustment_note as grading_note,
     data_warnings as grading_warnings,
@@ -200,7 +202,7 @@ def _results_sig(teams) -> str:
 
 @st.cache_data(show_spinner=False, max_entries=4)
 def _instructor_pdf(which: str, sig: str, course: str, eval_no: str,
-                    _teams=None) -> bytes:
+                    _teams=None, _settings=None) -> bytes:
     """One of the two instructor PDFs, built once per set of results.
 
     `_teams` is deliberately outside the cache key — Streamlit skips
@@ -208,7 +210,8 @@ def _instructor_pdf(which: str, sig: str, course: str, eval_no: str,
     """
     if which == "confidential":
         return pdfgen.build_confidential_pdf(_teams, course, eval_no)
-    return pdfgen.build_section_summary_pdf(_teams, course, eval_no)
+    return pdfgen.build_section_summary_pdf(_teams, course, eval_no,
+                                            settings=_settings)
 
 
 def _round_grading(slug, current_settings=None):
@@ -846,16 +849,17 @@ The default sensitivity is **1.0** — the full effect. So a student **above** t
 team average would get a **bonus (+%)**, one **below** gets a **deduction (−%)**,
 and one exactly average gets **0%**. The bonus and the deduction are capped
 **separately**: by default the bonus cap is **0%** — nobody rises above the team
-score — and a low student can fall at most **−50%**. Two optional weights can
-only *shrink* the adjustment, never flip its sign:
+score — and a low student can fall at most **−50%**. So within a team, a
+student given less than a teammate never ends up with a better grade.
 
-- **Agreement (A)** — if a student's evaluators disagreed with each other *more
-  than evaluators in this section usually do*, their adjustment is softened:
-  mixed signals carry less weight. 1.00 means normal agreement or better, and it
-  never drops below 0.50.
-- **Comment support (Q)** — if the written comments about a student don't back up
-  the dollars, the adjustment is softened. With no comments, Q is neutral (no
-  effect).
+Two more measures are worked out for every student and **reported, not
+applied**: **agreement (A)** — did the student's raters disagree more than
+raters in this section usually do? — and **comment support (Q)** — do the
+written comments about the student back up the numbers? Applying them used to
+shrink a deduction whenever the evidence looked weak, which rewarded exactly
+the students teammates wrote least about ("did little"), and could put a team
+out of order. They now feed **Adjustments to review** on the Results tab and in
+the instructor summary instead. (*Advanced options* can still apply them.)
 
 Adjustments are rounded to the step and direction you choose on this tab. The
 default is **5% steps, to the nearest**: −2% becomes no change, −3% becomes
@@ -1570,6 +1574,10 @@ def _student_report_panel(teams, course, eval_no, report, ai_reports,
         f"{ts + comp_signed:g}) · response points **{comp_pts}** of "
         f"{settings.max_comment_points}"
         + (f" — {m.response_note}" if m.response_note else ""))
+    st.caption("**How the adjustment was reached:** "
+               + explain_adjustment(m, settings).replace("$", "\\$"))
+    for _c in (m.concerns or []):
+        st.caption("⚑ " + _c.replace("$", "\\$"))
     wa, wp = _ov_wkeys(slug, m.key)
     mine = ov_all.get(m.key, {})
     if wa not in st.session_state:
@@ -2548,6 +2556,15 @@ with tabs[2]:
                                      "scale before comparing students, so one generous or "
                                      "one severe teammate counts no more than the rest. "
                                      "Applies to the $100 and combined methods.")
+        weights = st.checkbox(
+            "Soften adjustments when the evidence is weak (agreement A × "
+            "comment support Q)", value=bool(_gs0.use_confidence_weights),
+            key=f"gs_weights_{_gk}",
+            help="Off by default. On, each student's adjustment is multiplied "
+                 "by A and Q, so disagreement between raters or thin comments "
+                 "shrink it — which can leave a student given less than a "
+                 "teammate with the better grade. Results & reports lists any "
+                 "such case under Adjustments to review.")
         guard = st.checkbox("Agreement guard — soften a forced 'Low' when evaluators "
                             "strongly disagree", value=bool(_gs0.agreement_guard),
                             key=f"gs_guard_{_gk}")
@@ -2591,7 +2608,7 @@ with tabs[2]:
         max_comment_points=int(maxpts), rounding_step=int(rstep), rounding_mode=rmode,
         performance_method=perf_method, performance_band=band, agreement_guard=guard,
         adjustment_source=adj_source, normalize_raters=normalize,
-        response_scoring=resp_scoring,
+        response_scoring=resp_scoring, use_confidence_weights=bool(weights),
     )
     _save_grading_if_changed(course, eval_no)
     _method_words = {
@@ -2638,6 +2655,8 @@ with tabs[3]:
         # carry the same figures.
         teams = apply_overrides(graded(S["long_df"], settings, S.get("self_evals")),
                                 S.get("grade_overrides"))
+        # Reasons to look at an adjustment again, on the final figures.
+        teams = review_adjustments(teams, settings)
         S["teams"] = teams
         if not teams:
             st.warning("No teams were found in the responses. Every student needs a "
@@ -2698,6 +2717,27 @@ with tabs[3]:
             st.download_button("⬇ Results CSV", frame.to_csv(index=False),
                                "peerparley_results.csv", "text/csv")
 
+            # ---- Adjustments to review --------------------------------------
+            _flagged = [(t.team, m) for t in teams for m in t.members if m.concerns]
+            with st.expander(f"⚑ Adjustments to review ({len(_flagged)})",
+                             expanded=bool(_flagged)):
+                if not _flagged:
+                    st.caption("Nothing stands out: no adjustment is out of "
+                               "order, decided by one rater, at a cap, or "
+                               "without written support.")
+                else:
+                    st.caption("Worth a second look before grades go out. "
+                               "Nothing is changed automatically — use *One "
+                               "student's report* below to override a figure. "
+                               "The same list, and the arithmetic for every "
+                               "student, is in the instructor summary PDF.")
+                    for _tm, _m in _flagged:
+                        st.markdown(
+                            f"**{_m.name}** · Team {_tm} · score "
+                            f"{_m.individual_score:g}\n"
+                            + "\n".join("- " + x.replace("$", "\\$")
+                                        for x in _m.concerns))
+
             report = _report_settings(course, eval_no)
 
             # ---- v2: AI narrative drafting + instructor review ------------
@@ -2733,8 +2773,9 @@ with tabs[3]:
             # these were rebuilt on every rerun. Cached on the results they are
             # built from instead.
             _sig = _results_sig(teams)
-            _summary_pdf = _instructor_pdf("summary", _sig, course, eval_no,
-                                           _teams=teams)
+            _summary_pdf = _instructor_pdf(
+                "summary", _sig + repr(dataclasses.astuple(settings)), course,
+                eval_no, _teams=teams, _settings=settings)
             _conf_pdf = _instructor_pdf("confidential", _sig, course, eval_no,
                                         _teams=teams)
             r1, r2 = st.columns(2)
@@ -2782,7 +2823,8 @@ with tabs[3]:
                 zbuf = io.BytesIO()
                 with zipfile.ZipFile(zbuf, "w", zipfile.ZIP_DEFLATED) as z:
                     z.writestr("section_summary.pdf",
-                               pdfgen.build_section_summary_pdf(teams, course, eval_no))
+                               pdfgen.build_section_summary_pdf(
+                                   teams, course, eval_no, settings=settings))
                     z.writestr("confidential_feedback.pdf",
                                pdfgen.build_confidential_pdf(teams, course, eval_no))
                     for t in teams:

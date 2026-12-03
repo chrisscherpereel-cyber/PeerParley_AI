@@ -161,6 +161,12 @@ def main(workdir: str, no_fitz: bool = False) -> int:
     frames = [df.value for df in app.dataframe
               if "Performance" in list(getattr(df.value, "columns", []))]
     check("the results table is on the page", bool(frames))
+    _exp = [str(getattr(e, "label", "")) for e in app.expander]
+    check("adjustments to review are listed (2.22.0)",
+          any("Adjustments to review" in x for x in _exp), str(_exp)[:300])
+    _caps = " ".join(str(getattr(c, "value", "")) for c in app.caption)
+    check("the student panel explains the adjustment",
+          "How the adjustment was reached" in _caps)
     if frames:
         frame = frames[0]
         from peerparley.grading import COLUMN_HELP

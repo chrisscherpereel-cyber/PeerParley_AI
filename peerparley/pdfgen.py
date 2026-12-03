@@ -326,7 +326,19 @@ def build_team_contribution_pdf(team: TeamResult, eval_no: str = "") -> bytes:
 # 3. Instructor section summary PDF  (landscape, all data)
 # --------------------------------------------------------------------------- #
 def build_section_summary_pdf(teams: List[TeamResult], course: str = "",
-                              eval_no: str = "") -> bytes:
+                              eval_no: str = "", settings=None) -> bytes:
+    """The instructor's section summary.
+
+    `settings` (the evaluation's GradeSettings) lets the report spell out how
+    each adjustment was reached. Concerns come from each student's
+    `concerns`, which `grading.review_adjustments` fills; if none of the
+    students has been reviewed, they are reviewed here on a copy.
+    """
+    from .grading import GradeSettings, review_adjustments
+    settings = settings or GradeSettings()
+    if not any(getattr(m, "concerns", None) for t in teams for m in t.members):
+        import copy
+        teams = review_adjustments(copy.deepcopy(teams), settings)
     buf = io.BytesIO()
     pw, ph = landscape(letter)
     c = canvas.Canvas(buf, pagesize=landscape(letter))
@@ -435,6 +447,87 @@ def build_section_summary_pdf(teams: List[TeamResult], course: str = "",
             if yy[0] < MARGIN + 0.9 * inch:
                 _footer(c, page_w=pw); c.showPage(); yy[0] = ph - MARGIN
         yy[0] -= 10
+
+    # ---- adjustments to review, and how every adjustment was reached ----
+    # Asked for after a lower allocation produced a smaller deduction than a
+    # higher one: the arithmetic for every student, and a list of the
+    # adjustments that deserve a second look before grades are released.
+    from .grading import explain_adjustment
+
+    def _new_page():
+        _footer(c, page_w=pw); c.showPage(); yy[0] = ph - MARGIN
+
+    def _para(text, x, width, font="Helvetica", size=8.5, leading=11,
+              color=B.NAVY):
+        c.setFont(font, size); c.setFillColor(color)
+        for line in simpleSplit(text, font, size, width):
+            if yy[0] < MARGIN + 0.6 * inch:
+                _new_page()
+                c.setFont(font, size); c.setFillColor(color)
+            c.drawString(x, yy[0], line)
+            yy[0] -= leading
+
+    flagged = [(t.team, m) for t in teams for m in t.members if m.concerns]
+    _new_page()
+    c.setFillColor(B.RED if flagged else B.NAVY); c.setFont("Helvetica-Bold", 13)
+    c.drawString(MARGIN, yy[0], "Adjustments to review"); yy[0] -= 16
+    _para("Adjustments that deserve a second look before grades are released. "
+          "Nothing here is changed automatically — use the override on a "
+          "student's report if you decide a figure should be different."
+          if flagged else
+          "Nothing stands out: no adjustment is out of order, rests on a "
+          "single rater, hit a cap, or lacks written support.",
+          MARGIN, pw - 2 * MARGIN, "Helvetica", 9, 12, B.GREY)
+    yy[0] -= 6
+    for team, m in flagged:
+        if yy[0] < MARGIN + 1.0 * inch:
+            _new_page()
+        c.setFillColor(B.NAVY); c.setFont("Helvetica-Bold", 9.5)
+        c.drawString(MARGIN, yy[0],
+                     f"{m.name}  ·  Team {team}  ·  adjustment "
+                     f"{(m.signed_pct / m.team_score * 100 if m.team_score else m.signed_pct):+g}% "
+                     f"→ score {m.individual_score:g}")
+        yy[0] -= 12
+        for x in m.concerns:
+            _para("• " + x, MARGIN + 0.15 * inch, pw - 2 * MARGIN - 0.15 * inch,
+                  "Helvetica", 8.5, 11, B.NAVY)
+        yy[0] -= 5
+
+    _new_page()
+    c.setFillColor(B.NAVY); c.setFont("Helvetica-Bold", 13)
+    c.drawString(MARGIN, yy[0], "How each adjustment was reached"); yy[0] -= 16
+    _src = {"allocation": "the $100 allocation", "rating": "the rating statements",
+            "ranking": "the forced ranking",
+            "combined": "the allocation and the ratings together"}.get(
+        settings.adjustment_source, settings.adjustment_source)
+    _para(f"Rules for this evaluation: peer factor from {_src}; sensitivity "
+          f"{settings.sensitivity_B:g}; caps {(settings.min_multiplier - 1) * 100:+g}% "
+          f"to {(settings.max_multiplier - 1) * 100:+g}%; rounded to the "
+          f"{settings.rounding_mode} {settings.rounding_step}% step"
+          + ("; agreement (A) and comment support (Q) shrink each adjustment"
+             if settings.use_confidence_weights else
+             "; agreement and comment support are reported, not applied")
+          + ". The peer factor compares a student with their own team, so "
+            "allocations are comparable within a team, not across teams.",
+          MARGIN, pw - 2 * MARGIN, "Helvetica", 9, 12, B.GREY)
+    yy[0] -= 6
+    for t in teams:
+        if yy[0] < MARGIN + 1.2 * inch:
+            _new_page()
+        c.setFillColor(B.NAVY); c.setFont("Helvetica-Bold", 10.5)
+        c.drawString(MARGIN, yy[0], f"Team {t.team}"); yy[0] -= 13
+        for m in sorted(t.members, key=lambda mm: mm.peer_ratio):
+            if yy[0] < MARGIN + 0.9 * inch:
+                _new_page()
+            c.setFillColor(B.NAVY); c.setFont("Helvetica-Bold", 9)
+            c.drawString(MARGIN + 0.1 * inch, yy[0],
+                         m.name + ("   (see Adjustments to review)"
+                                   if m.concerns else ""))
+            yy[0] -= 11
+            _para(explain_adjustment(m, settings), MARGIN + 0.25 * inch,
+                  pw - 2 * MARGIN - 0.25 * inch, "Helvetica", 8.5, 11, B.GREY)
+            yy[0] -= 4
+        yy[0] -= 6
 
     # ---- what every column means ----
     # Its own page, and written from grading.COLUMN_HELP rather than a second

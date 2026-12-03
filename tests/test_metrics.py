@@ -22,6 +22,8 @@ Run with:  python -m pytest tests/ -q
 """
 from __future__ import annotations
 
+import dataclasses
+
 import os
 import sys
 
@@ -241,7 +243,8 @@ def test_a_flat_section_explains_itself_with_the_instructors_own_numbers():
                           "Cid": {"Ann": 35, "Bob": 33, "Dee": 32},
                           "Dee": {"Ann": 34, "Bob": 33, "Cid": 33}})
     settings = GradeSettings(rounding_step=5, rounding_mode="nearest",
-                             sensitivity_B=0.5, max_multiplier=1.05)
+                             sensitivity_B=0.5, max_multiplier=1.05,
+                             use_confidence_weights=True)
     teams = compute(df, settings)
     assert all(m.signed_pct == 0 for t in teams for m in t.members)
     note = adjustment_note(teams, settings)
@@ -249,6 +252,11 @@ def test_a_flat_section_explains_itself_with_the_instructors_own_numbers():
     assert "5% steps" in note
     assert "1% steps" in note                     # what to do about it
     assert "written support averaged" in note
+    # Without the weights (the default since 2.22.0), support plays no part
+    # in the grade, so the note does not mention it.
+    plain = dataclasses.replace(settings, use_confidence_weights=False)
+    note = adjustment_note(compute(df, plain), plain)
+    assert note and "written support" not in note
 
 
 def test_nothing_is_said_when_adjustments_did_move():

@@ -1,5 +1,49 @@
 # Changelog
 
+## 2.22.0 — adjustments always in order, explained, and reviewed
+
+Reported: *"The grade adjustment is giving some illogical results. A student
+that has a lower allocation receives less of an adjustment than a student with
+a higher allocation. Please review the grading adjustment and perhaps provide a
+detailed explanation of the grading adjustment in the instructor report and
+note any adjustments that should cause concern."*
+
+**Cause.** Each adjustment was multiplied by two per-student weights:
+agreement **A** (did the student's raters disagree?) and comment support **Q**
+(do the comments about them back up the numbers?). Both shrink an adjustment
+when the evidence looks weak — and students who contribute little tend to get
+exactly that evidence: short comments ("did little") and split verdicts. So the
+weakest contributors' deductions shrank most. Measured on a five-person team: a
+student given 40% less than the team average lost **2%**, while a teammate
+given 5% less lost **5%**.
+
+**Fix (chosen by the instructor).** The adjustment is now sensitivity ×
+(peer factor − 1), capped and rounded — so within a team a lower peer factor
+never earns a better grade. A and Q are still worked out for every student and
+now feed the review list below. *Soften adjustments when the evidence is weak*
+under Advanced options puts the old behaviour back for anyone who wants it,
+and then flags any student it leaves out of order. This applies to every
+evaluation, including ones already graded: open one and its grades are
+recomputed on the new formula.
+
+**How each adjustment was reached** — new in the instructor summary PDF, and
+on each student's panel on the Results tab: what teammates gave the student,
+the team average, the peer factor, the formula with this evaluation's numbers,
+any cap, the rounding and any override, ending in the score.
+
+**Adjustments to review** — new in the PDF, as an expander on the Results tab,
+and as a *Review* column in the table and CSV. Flags: out of order; one rater
+decides it (leaving out any single allocation would change the grade); one
+rater only; raters disagreed; at the deduction cap; a deduction of 20% or
+more; a deduction with little written support; borderline rounding; a
+self-view far above the team's alongside a deduction; no peer input;
+overridden. Nothing on the list changes a grade — the override does.
+
+16 new tests (505 total), including a randomized check over 300 teams and five
+rule sets that a lower peer factor never earns a better grade, the reported
+case, every flag, the explanation text, and the PDF pages; the results-tab
+driver checks the review list and the per-student explanation.
+
 ## 2.21.2 — cloud storage: every page of files, and a sign-in that renews
 
 Reported from elsewhere: *"a recent upload to PeerParley through the GitHub

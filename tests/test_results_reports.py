@@ -346,10 +346,12 @@ def test_nothing_is_dropped_from_a_section_whose_columns_all_vary():
     frame = results_to_frame(compute(section(), FINE,
                                      self_evals=self_evals(every=False)))
     shown, dropped = trim_constant_columns(frame)
-    # With no overrides, the instructor-only Overridden column is blank for
-    # everyone, and goes like any other constant column.
-    assert dropped == {"Overridden": ""}
-    assert list(shown.columns) == [c for c in frame.columns if c != "Overridden"]
+    # With no overrides and nothing to review (compute alone does not fill
+    # the review), the instructor-only columns are blank for everyone, and go
+    # like any other constant column.
+    assert dropped == {"Overridden": "", "Review": ""}
+    assert list(shown.columns) == [c for c in frame.columns
+                                   if c not in ("Overridden", "Review")]
 
 
 def test_a_section_of_one_student_keeps_every_column():
