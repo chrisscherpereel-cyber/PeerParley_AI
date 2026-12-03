@@ -1,26 +1,12 @@
 # Changelog
 
-## 2.22.1 — review list closed by default; override any adjustment in a table
+## 2.22.1 — review list closed by default
 
-Requested: *"By default, 'adjustments to review (XX)' should be closed. Allow
-the instructor to override a Grade adjustment manually."*
-
-- **Adjustments to review** now starts closed; the count in its heading says
-  whether there is anything in it.
-- **Override grade adjustments** — a new table on Results & reports, right
-  under the review list, with every student: team, name, peer factor, the
-  computed adjustment, a column for **your adjustment (%)**, the resulting
-  score, the computed response points and a column for **your response
-  points**, and the review flags. Type a figure to override; clear the cell to
-  go back to the computed one. Overrides apply everywhere (table, PDFs, emails,
-  CSV), are not held to the caps (a warning names any student past them), and
-  belong to this evaluation. The per-student boxes under *One student's
-  report* still work and now always show the same figures as the table.
-
-2 new tests (507 total) for the table's round trip (set, clear, keep an
-override for a student no longer listed). Checked in a real browser: typing
-−10 for a student set their score to 90, marked them Overridden, and showed
-−10 in their report panel.
+Requested: *"By default, 'adjustments to review (XX)' should be closed."* It
+now starts closed; the count in its heading says whether there is anything
+in it. (An override table added in the first cut of this release was taken
+out again: overriding a student's grade adjustment and response points is
+already on *Results & reports → One student's report*.)
 
 ## 2.22.0 — adjustments always in order, explained, and reviewed
 

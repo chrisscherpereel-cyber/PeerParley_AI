@@ -161,10 +161,8 @@ evaluation's numbers, any cap, the rounding, and any override — and
 Nothing on the list changes a grade; the override on a student's report does.
 
 ## 5b. Instructor overrides
-On *Results & reports → Override grade adjustments* — a table of every student
-with the computed adjustment and response points beside a column for your own
-figure — or under *One student's report*, the grade adjustment and the
-feedback points can each be set by hand for any student; the two stay in step. An adjustment override
+On *Results & reports → One student's report*, the grade adjustment and the
+feedback points can each be set by hand for any student. An adjustment override
 is a percent of the team score (−10 → 90% of the team score) and is **not** held
 to the caps; the page warns when it goes past them. The student's report and
 every email carry the final figure; the results table's *Overridden* column, the
