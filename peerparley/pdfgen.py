@@ -502,8 +502,10 @@ def build_section_summary_pdf(teams: List[TeamResult], course: str = "",
         settings.adjustment_source, settings.adjustment_source)
     _para(f"Rules for this evaluation: peer factor from {_src}; sensitivity "
           f"{settings.sensitivity_B:g}; caps {(settings.min_multiplier - 1) * 100:+g}% "
-          f"to {(settings.max_multiplier - 1) * 100:+g}%; rounded to the "
-          f"{settings.rounding_mode} {settings.rounding_step}% step"
+          f"to {(settings.max_multiplier - 1) * 100:+g}%; deductions rounded "
+          f"{settings.rounding_mode} in {settings.rounding_step}% steps, "
+          f"increases {settings.increase_rounding_mode} in "
+          f"{settings.increase_rounding_step}% steps"
           + ("; agreement (A) and comment support (Q) shrink each adjustment"
              if settings.use_confidence_weights else
              "; agreement and comment support are reported, not applied")

@@ -1,5 +1,29 @@
 # Changelog
 
+## 2.23.0 — separate rounding for increases and deductions; sensitivity 0.75
+
+Requested: *"I would like to have a different rounding capability when moving
+the score up (similar to moving it down) but they should be independent.
+Change the default sensitivity to .75."*
+
+- **Rounding is now set separately for each direction** (Grading rules →
+  Advanced options): *Rounding — deductions* and *Rounding — increases*, each
+  with its own step (1% or 5%) and direction (nearest; up = toward the higher
+  grade; down = toward the lower grade). Defaults for both: 5% to the nearest,
+  which is what one shared setting did before. Rules saved before keep their
+  deduction rounding and start increases on the default. A rule rounds only
+  within its own side of zero, so an increase never rounds into a deduction
+  (or the other way), and a lower peer factor still never earns a better grade
+  — checked over random teams with mixed rules. The explanation of each
+  adjustment, the review flags and the summary PDF use the rule for the
+  student's direction. Increase rounding matters only once the maximum
+  increase is above 0% (its default); the tab says so.
+- **Default sensitivity is 0.75** (was 1.0). Evaluations whose rules were
+  already saved keep their own sensitivity.
+
+5 new tests (510 total) plus two driver checks; the release matrix sweeps the
+four rounding dropdowns (430 renders, no failures).
+
 ## 2.22.1 — review list closed by default
 
 Requested: *"By default, 'adjustments to review (XX)' should be closed."* It

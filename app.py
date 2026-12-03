@@ -845,7 +845,7 @@ or a combination. Whichever you pick, it works the same way:
 
 > adjustment ≈ **sensitivity** × (peer factor − 100%)
 
-The default sensitivity is **1.0** — the full effect. So a student **above** the
+The default sensitivity is **0.75** — three quarters of the full effect. So a student **above** the
 team average would get a **bonus (+%)**, one **below** gets a **deduction (−%)**,
 and one exactly average gets **0%**. The bonus and the deduction are capped
 **separately**: by default the bonus cap is **0%** — nobody rises above the team
@@ -861,9 +861,11 @@ the students teammates wrote least about ("did little"), and could put a team
 out of order. They now feed **Adjustments to review** on the Results tab and in
 the instructor summary instead. (*Advanced options* can still apply them.)
 
-Adjustments are rounded to the step and direction you choose on this tab. The
-default is **5% steps, to the nearest**: −2% becomes no change, −3% becomes
-−5%, −8% becomes −10%. Choose 1% steps if you want smaller differences to show.
+Adjustments are rounded to the step and direction you choose on this tab —
+**separately for deductions and for increases**, so each can have its own
+rule. The default for both is **5% steps, to the nearest**: −2% becomes no
+change, −3% becomes −5%, −8% becomes −10%. Choose 1% steps if you want smaller
+differences to show.
 
 **4. Feedback points** — each student also earns points (default up to **10**)
 for **the feedback *they* wrote** about teammates. Two ways to score it: *rough*
@@ -2497,7 +2499,7 @@ with tabs[2]:
                       0.0, 1.5, float(_gs0.sensitivity_B), 0.05,
                       key=f"gs_B_{_gk}",
                       help="0 means peers do not move the grade at all; 1 means the "
-                           "full effect of their ratings (the default).")
+                           "full effect of their ratings. Default 0.75.")
     with c2:
         maxpts = st.number_input("Points for feedback quality", 1, 40,
                                  int(_gs0.max_comment_points),
@@ -2584,28 +2586,47 @@ with tabs[2]:
         band = st.slider("Performance band ± (for the average-based label)",
                          0.0, 0.25, float(_gs0.performance_band), 0.01,
                          key=f"gs_band_{_gk}")
+        # Rounding, separately for each direction (2.23.0): how a deduction
+        # is rounded and how an increase is rounded are independent.
         # Labels rather than numbers with a formatter: Streamlit's test
         # harness mangles a "%" produced by format_func on a keyed widget.
-        rstep = int(st.selectbox("Round adjustments to", ["1%", "5%"],
-                             index=1 if int(_gs0.rounding_step) == 5 else 0,
-                             key=f"gs_step_{_gk}",
-                             help="This is applied to the grade, not just to the "
-                                  "number shown: the rounded figure is what goes "
-                                  "in the gradebook as well as in the report. "
-                                  "Default 5%.").rstrip("%"))
         _modes = ["nearest", "up", "down"]
-        rmode = st.selectbox("Rounding direction", _modes,
-                             help="Nearest (the default) rounds to the closest "
-                                  "step: −2% becomes 0%, −3% becomes −5%. Down "
-                                  "always rounds toward the lower grade.",
-                             index=_modes.index(_gs0.rounding_mode)
-                             if _gs0.rounding_mode in _modes else 0,
-                             key=f"gs_mode_{_gk}")
+        _mode_help = ("Nearest rounds to the closest step. Up always rounds "
+                      "toward the higher grade, down toward the lower grade. "
+                      "The rounded figure is what goes in the gradebook as "
+                      "well as in the report.")
+        st.markdown("**Rounding — deductions** (the score moves down)")
+        rd1, rd2 = st.columns(2)
+        rstep = int(rd1.selectbox(
+            "Round deductions to", ["1%", "5%"],
+            index=1 if int(_gs0.rounding_step) == 5 else 0,
+            key=f"gs_step_{_gk}", help="Default 5%.").rstrip("%"))
+        rmode = rd2.selectbox(
+            "Deduction rounding direction", _modes,
+            index=_modes.index(_gs0.rounding_mode)
+            if _gs0.rounding_mode in _modes else 0,
+            key=f"gs_mode_{_gk}",
+            help=_mode_help + " Default nearest: −2% becomes 0%, −3% becomes −5%.")
+        st.markdown("**Rounding — increases** (the score moves up)")
+        ri1, ri2 = st.columns(2)
+        istep = int(ri1.selectbox(
+            "Round increases to", ["1%", "5%"],
+            index=1 if int(_gs0.increase_rounding_step) == 5 else 0,
+            key=f"gs_istep_{_gk}",
+            help="Default 5%. Only matters when the maximum increase is above "
+                 "0%.").rstrip("%"))
+        imode = ri2.selectbox(
+            "Increase rounding direction", _modes,
+            index=_modes.index(_gs0.increase_rounding_mode)
+            if _gs0.increase_rounding_mode in _modes else 0,
+            key=f"gs_imode_{_gk}",
+            help=_mode_help + " Default nearest: +2% becomes 0%, +3% becomes +5%.")
 
     S["settings"] = GradeSettings(
         team_score_default=team_default, sensitivity_B=B,
         min_multiplier=1 - max_dec / 100.0, max_multiplier=1 + max_inc / 100.0,
         max_comment_points=int(maxpts), rounding_step=int(rstep), rounding_mode=rmode,
+        increase_rounding_step=int(istep), increase_rounding_mode=imode,
         performance_method=perf_method, performance_band=band, agreement_guard=guard,
         adjustment_source=adj_source, normalize_raters=normalize,
         response_scoring=resp_scoring, use_confidence_weights=bool(weights),
@@ -2619,7 +2640,10 @@ with tabs[2]:
     }[adj_source]
     st.success(f"Grades will be adjusted using **{_method_words}**. A top student can "
                f"rise at most **+{max_inc}%** and a struggling one can fall at most "
-               f"**−{max_dec}%** from the team score, in steps of {rstep}%.")
+               f"**−{max_dec}%** from the team score. Deductions are rounded "
+               f"{rmode} in {rstep}% steps"
+               + (f", increases {imode} in {istep}% steps." if max_inc > 0 else
+                  " (no increases are possible at a 0% cap)."))
     if int(rstep) == 5 and rmode == "down":
         # The consequence of the default, in words, before anyone sees results.
         st.caption("Rounded **down** in 5% steps: −3% becomes −5%, and any "
@@ -2630,10 +2654,10 @@ with tabs[2]:
         # Rounding now decides the grade rather than only the label on it, so
         # the step size has a consequence worth stating before anyone sees the
         # results: at 5%, anything under ±2.5% becomes no change at all.
-        st.caption("In 5% steps, an adjustment smaller than ±2.5% rounds to no "
-                   "change — which is most students in a typical section. Choose "
-                   "1% steps if you want the smaller differences to show up in "
-                   "the grade.")
+        st.caption("In 5% steps to the nearest, a deduction smaller than 2.5% "
+                   "rounds to no change — which is most students in a typical "
+                   "section. Choose 1% steps if you want the smaller "
+                   "differences to show up in the grade.")
     st.caption(f"These rules belong to **{course or '(no course)'} · Evaluation "
                f"{eval_no}** only. Other evaluations keep their own.")
 

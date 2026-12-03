@@ -73,17 +73,22 @@ def letter_grade(value) -> str:
 @dataclass
 class GradeSettings:
     team_score_default: float = 100.0
-    # Defaults chosen by the instructor: full sensitivity and no bonus above
-    # the team score (2.21.0), adjustments rounded to the NEAREST 5% step and
-    # rough response scoring (2.21.1). So a student's grade can only fall from
-    # the team score, in whole 5% steps, and a shortfall under 2.5% rounds to
-    # no change. The tab shows these consequences in words.
-    sensitivity_B: float = 1.0
+    # Defaults chosen by the instructor: no bonus above the team score
+    # (2.21.0), adjustments rounded to the NEAREST 5% step and rough response
+    # scoring (2.21.1), sensitivity 0.75 (2.23.0). So a student's grade can
+    # only fall from the team score, in whole 5% steps, and a shortfall under
+    # 2.5% rounds to no change. The tab shows these consequences in words.
+    sensitivity_B: float = 0.75
     min_multiplier: float = 0.50    # max 50% DECREASE (deduction cap)
     max_multiplier: float = 1.00    # max  0% INCREASE (no bonus)
     max_comment_points: int = 10
-    rounding_step: int = 5          # 1 or 5 (percent)
-    rounding_mode: str = "nearest"  # nearest | up | down
+    # Rounding, set separately for each direction (2.23.0). The first pair
+    # rounds DEDUCTIONS (the score moving down) and keeps its old names so
+    # rules saved before still load; the second pair rounds INCREASES.
+    rounding_step: int = 5          # 1 or 5 (percent) — deductions
+    rounding_mode: str = "nearest"  # nearest | up | down — deductions
+    increase_rounding_step: int = 5          # 1 or 5 (percent) — increases
+    increase_rounding_mode: str = "nearest"  # nearest | up | down — increases
     performance_method: str = "allocation_ratio"  # allocation_ratio|rank_linear|rank_one_mean
     performance_band: float = 0.08  # +-8%
     agreement_guard: bool = True
@@ -312,6 +317,32 @@ def dispersion_reference(long_df: pd.DataFrame) -> float:
     if len(fracs) < 4:
         return 0.0
     return float(np.median(fracs))
+
+
+def rounding_rule(settings: "GradeSettings", value: float) -> Tuple[int, str]:
+    """(step, mode) for an adjustment: the increase rule above zero, the
+    deduction rule otherwise."""
+    if value > 0:
+        return (int(getattr(settings, "increase_rounding_step", 0) or 0),
+                getattr(settings, "increase_rounding_mode", "nearest"))
+    return int(settings.rounding_step or 0), settings.rounding_mode
+
+
+def round_adjustment(value: float, settings: "GradeSettings") -> float:
+    """Round a grade change by the rule for its direction.
+
+    Each rule only rounds within its own side of zero: an increase can round
+    to no change but never to a deduction, and the other way round, so the
+    two settings stay independent and a lower peer factor still never earns a
+    better grade.
+    """
+    step, mode = rounding_rule(settings, value)
+    r = _round_pct(value, step, mode)
+    if value > 0:
+        r = max(r, 0.0)
+    elif value < 0:
+        r = min(r, 0.0)
+    return r + 0.0
 
 
 def _round_pct(x: float, step: int, mode: str) -> float:
@@ -821,8 +852,7 @@ def compute(
             # student, and the instructor had no way to tell which was real.
             # The rounded delta is applied, then re-capped, so what the report
             # says is what the score is.
-            signed = _round_pct(ts * mult - ts, settings.rounding_step,
-                                settings.rounding_mode)
+            signed = round_adjustment(ts * mult - ts, settings)
             signed = min(max(signed, (settings.min_multiplier - 1) * ts),
                          (settings.max_multiplier - 1) * ts)
             signed = signed + 0.0           # turns -0.0 into 0.0, so no "+-0%"
@@ -1030,8 +1060,10 @@ def explain_adjustment(m: "StudentResult", settings: Optional[GradeSettings] = N
         computed = (m.computed_signed_pct / ts * 100.0
                     if m.adjustment_overridden and ts else final)
         if abs(computed - m.capped_pct) > 0.05:
-            parts.append(f"Rounded to the {st.rounding_mode} {st.rounding_step}% "
-                         f"step: {m.capped_pct:+.1f}% → {computed:+g}%.")
+            _step, _mode = rounding_rule(st, m.capped_pct)
+            _dir = "increases" if m.capped_pct > 0 else "deductions"
+            parts.append(f"Rounded by the rule for {_dir} ({_mode}, {_step}% "
+                         f"steps): {m.capped_pct:+.1f}% → {computed:+g}%.")
         text = " ".join(parts)
         text += f" Score {ts + ts * computed / 100.0:g} of {ts:g}."
     if m.adjustment_overridden:
@@ -1096,8 +1128,7 @@ def review_adjustments(teams: List["TeamResult"],
                     raw_wo = st.sensitivity_B * weight * (rel_wo - 1.0) * 100.0
                     capped_wo = min(max(raw_wo, lo),
                                     (st.max_multiplier - 1) * 100.0)
-                    alt = _round_pct(capped_wo, int(st.rounding_step or 0),
-                                     st.rounding_mode) + 0.0
+                    alt = round_adjustment(capped_wo, st)
                     if abs(alt - computed) >= REVIEW_LONE_RATER_STEP - 1e-9:
                         c.append(
                             f"One rater decides it: one teammate gave ${v:g} "
@@ -1120,10 +1151,11 @@ def review_adjustments(teams: List["TeamResult"],
                 c.append(f"Little written support: the deduction rests mostly "
                          f"on the numbers — teammates wrote little about "
                          f"{first} (comment support {m.Q:.2f}).")
-            step = int(st.rounding_step or 0)
+            step = max(rounding_rule(st, m.capped_pct - 0.5)[0],
+                       rounding_rule(st, m.capped_pct + 0.5)[0])
             if (step > 1 and not m.adjustment_overridden and not m.no_peer_input):
-                a = _round_pct(m.capped_pct - 0.5, step, st.rounding_mode)
-                b = _round_pct(m.capped_pct + 0.5, step, st.rounding_mode)
+                a = round_adjustment(m.capped_pct - 0.5, st)
+                b = round_adjustment(m.capped_pct + 0.5, st)
                 if a != b:
                     other = (a if abs(a - final) > 1e-9 else b) + 0.0
                     c.append(f"Borderline rounding: {m.capped_pct:+.1f}% is "
@@ -1254,7 +1286,8 @@ def adjustment_note(teams: List["TeamResult"],
     mean_q = ((sum(qs) / len(qs)) if qs else 1.0) if weighted else 1.0
     widest = max((abs(p - 1.0) for p in spread), default=0.0)
     implied = settings.sensitivity_B * mean_q * widest * 100.0
-    step = int(settings.rounding_step or 0)
+    step = max(int(settings.rounding_step or 0),
+               int(getattr(settings, "increase_rounding_step", 0) or 0))
     bits = ["No student's grade moved from the team score."]
     bits.append(
         f"The furthest anyone sat from their team's average was "

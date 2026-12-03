@@ -66,16 +66,18 @@ grade_Δ (signed_pct) = individual − team_score        # rounded to your step
   **reported, not applied**, unless *Soften adjustments when the evidence is
   weak* is switched on under Advanced options (then any student left out of
   order is flagged).
-- **B (sensitivity, default 1.0)** — how strongly peer input moves the grade.
+- **B (sensitivity, default 0.75)** — how strongly peer input moves the grade.
 - **caps** — the bonus and the deduction are capped separately: *Maximum
   increase* defaults to **0%** (nobody rises above the team score) and *Maximum
   decrease* to **50%**.
-- **rounding (default 5% steps, to the nearest)** — the rounded figure is the
-  grade: −2% becomes no change, −3% becomes −5%, −8% becomes −10%. *Down*
-  rounds every shortfall to at least one step; 1% steps show smaller
-  differences.
+- **rounding (default 5% steps, to the nearest)** — set **separately for
+  deductions and for increases** (2.23.0), each with its own step (1% or 5%)
+  and direction (nearest, up = toward the higher grade, down = toward the
+  lower). The rounded figure is the grade: −2% becomes no change, −3% becomes
+  −5%, −8% becomes −10%. A rule only rounds within its own side of zero, so an
+  increase never rounds into a deduction or the other way round.
 
-These defaults are from 2.21.0–2.21.1. Before them they were B 0.5, a 5% bonus
+These defaults are from 2.21.0–2.23.0 (sensitivity 0.75 since 2.23.0). Before them they were B 0.5, a 5% bonus
 cap, 1% steps to the nearest, and quality scoring.
 
 *Example:* team average $40; a student averaging $70 received → pay grade 175% → a

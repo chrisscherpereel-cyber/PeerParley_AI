@@ -65,7 +65,7 @@ def test_the_reported_case_is_in_order_now():
     m = _by(compute(team(REPORTED, THIN), GradeSettings()))
     assert m["Cid"].peer_ratio < m["Eve"].peer_ratio
     assert m["Cid"].signed_pct < m["Eve"].signed_pct      # used to be −2 vs −5
-    assert m["Cid"].signed_pct == -40
+    assert m["Cid"].signed_pct == -30          # sensitivity 0.75 × −40%
 
 
 def test_the_old_behaviour_is_an_option_and_is_flagged_when_out_of_order():
@@ -110,7 +110,7 @@ def test_the_explanation_shows_the_arithmetic():
     text = explain_adjustment(m["Cid"], st)
     for bit in ("$10, $20, $15 and $15", "$15.0 on average",
                 "team average of $25.0", "peer factor is 0.60",
-                "sensitivity 1 × (0.60 − 1) = -40.0%", "Score 60 of 100"):
+                "sensitivity 0.75 × (0.60 − 1) = -30.0%", "Score 70 of 100"):
         assert bit in text, (bit, text)
     ann = explain_adjustment(m["Ann"], st)
     assert "Capped at +0%" in ann and "no increase above the team score" in ann
@@ -123,7 +123,7 @@ def test_the_explanation_names_rounding_weights_and_overrides():
     m = _by(compute(team(REPORTED, THIN), st))
     text = explain_adjustment(m["Cid"], st)
     assert "agreement" in text and "comment support" in text
-    assert "Rounded to the nearest 5% step" in text
+    assert "Rounded by the rule for deductions (nearest, 5% steps)" in text
     o = _by(apply_overrides(compute(team(REPORTED, THIN), GradeSettings()),
                             {"cid": {"adjust": -20}}))
     assert "You overrode this to -20%" in explain_adjustment(o["Cid"], GradeSettings())
@@ -167,7 +167,7 @@ def test_concern_borderline_rounding_and_override():
              "Bob": {"Ann": 31, "Cid": 34, "Dee": 35},
              "Cid": {"Ann": 31, "Bob": 34, "Dee": 35},
              "Dee": {"Ann": 31, "Bob": 33, "Cid": 36}}
-    m = _review(gives)
+    m = _review(gives, settings=GradeSettings(sensitivity_B=1.0))
     assert any(_has(x, "Borderline rounding") for x in m.values()), \
         {k: v.concerns for k, v in m.items()}
     o = _review(REPORTED, THIN, overrides={"ann": {"adjust": -10}})
@@ -210,3 +210,65 @@ def test_the_summary_pdf_explains_and_lists_concerns():
     assert "Large deduction" in text
     assert "peer factor is 0.60" in text
     assert "reported, not applied" in text
+
+
+# --------------------------------------------------------------------------- #
+# Rounding set separately for increases and deductions (2.23.0)
+# --------------------------------------------------------------------------- #
+# Requested: "a different rounding capability when moving the score up
+# (similar to moving it down) but they should be independent."
+
+def test_increases_and_deductions_round_independently():
+    from peerparley.grading import round_adjustment
+    st = GradeSettings(rounding_step=1, rounding_mode="nearest",
+                       increase_rounding_step=5, increase_rounding_mode="down")
+    assert round_adjustment(-3.4, st) == -3          # deduction: 1%, nearest
+    assert round_adjustment(-3.6, st) == -4
+    assert round_adjustment(3.4, st) == 0            # increase: 5%, down
+    assert round_adjustment(7.9, st) == 5
+    st2 = GradeSettings(rounding_step=5, rounding_mode="down",
+                        increase_rounding_step=1, increase_rounding_mode="up")
+    assert round_adjustment(-0.4, st2) == -5         # deduction: 5%, down
+    assert round_adjustment(0.2, st2) == 1           # increase: 1%, up
+    assert round_adjustment(0.0, st2) == 0
+
+
+def test_a_rule_never_rounds_across_zero():
+    from peerparley.grading import round_adjustment
+    st = GradeSettings(rounding_step=5, rounding_mode="up",
+                       increase_rounding_step=5, increase_rounding_mode="down")
+    assert round_adjustment(-2.0, st) == 0           # up for a deduction: to 0
+    assert round_adjustment(2.0, st) == 0            # down for an increase: to 0
+    assert str(round_adjustment(-2.0, st)) == "0.0"  # never "-0"
+
+
+def test_the_increase_rule_reaches_the_grade():
+    gives = {"Ann": {"Bob": 30, "Cid": 40, "Dee": 30},
+             "Bob": {"Ann": 37, "Cid": 33, "Dee": 30},
+             "Cid": {"Ann": 37, "Bob": 33, "Dee": 30},
+             "Dee": {"Ann": 37, "Bob": 33, "Cid": 30}}
+    base = dict(max_multiplier=1.20, sensitivity_B=1.0, rounding_step=1,
+                rounding_mode="nearest")
+    a = _by(compute(team(gives), GradeSettings(**base, increase_rounding_step=1,
+                                              increase_rounding_mode="nearest")))
+    b = _by(compute(team(gives), GradeSettings(**base, increase_rounding_step=5,
+                                              increase_rounding_mode="up")))
+    assert a["Ann"].signed_pct > 0 and b["Ann"].signed_pct % 5 == 0
+    assert b["Ann"].signed_pct >= a["Ann"].signed_pct
+    # Deductions are untouched by the increase rule.
+    assert a["Dee"].signed_pct == b["Dee"].signed_pct < 0
+    st = GradeSettings(**base, increase_rounding_step=5,
+                       increase_rounding_mode="up")
+    assert "rule for increases (up, 5% steps)" in explain_adjustment(b["Ann"], st)
+
+
+@pytest.mark.parametrize("settings", [
+    GradeSettings(max_multiplier=1.10, increase_rounding_step=5,
+                  increase_rounding_mode="up", rounding_step=1,
+                  rounding_mode="down"),
+    GradeSettings(max_multiplier=1.10, increase_rounding_step=1,
+                  increase_rounding_mode="down", rounding_step=5,
+                  rounding_mode="up"),
+], ids=["up5-down1", "down1-up5"])
+def test_mixed_rounding_keeps_teams_in_order(settings):
+    test_a_lower_peer_factor_never_earns_a_better_grade(settings)

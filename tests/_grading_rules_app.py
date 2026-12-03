@@ -96,11 +96,26 @@ def main(workdir: str) -> int:
     check("a fresh evaluation starts on the new defaults",
           (st_.sensitivity_B, st_.max_multiplier, st_.rounding_step,
            st_.rounding_mode, st_.response_scoring)
-          == (1.0, 1.0, 5, "nearest", "rough"), repr(st_)[:200])
+          == (0.75, 1.0, 5, "nearest", "rough"), repr(st_)[:200])
     teams = app.session_state["teams"]
     pts = sorted({m.response_points for t in teams for m in t.members})
     check("rough tiers reach the results by default", set(pts) == {5, 7, 10},
           str(pts))
+
+    # ---- rounding for increases is its own setting (2.23.0) --------------
+    sb = next(x for x in app.selectbox if str(x.label) == "Round increases to")
+    sb.select_index(0).run()
+    md = next(x for x in app.selectbox
+              if str(x.label) == "Increase rounding direction")
+    md.select_index(1).run()
+    st_ = app.session_state["settings"]
+    check("increase rounding is set on its own",
+          (st_.increase_rounding_step, st_.increase_rounding_mode,
+           st_.rounding_step, st_.rounding_mode) == (1, "up", 5, "nearest"),
+          repr(st_)[:300])
+    check("and saved for Eval 1",
+          settings_from(survey.load_grading(vault, s1)["settings"])
+          .increase_rounding_mode == "up")
 
     # ---- change a rule in Eval 1: quality scoring ------------------------
     radio = next(r for r in app.radio
