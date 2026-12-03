@@ -233,3 +233,42 @@ def test_the_page(tmp_path):
         cwd=REPO)
     assert "FAILURES: none" in done.stdout, done.stdout[-5000:]
     assert done.returncode == 0, done.stdout[-5000:]
+
+
+# --------------------------------------------------------------------------- #
+# The override table (2.22.1)
+# --------------------------------------------------------------------------- #
+# Requested: "Allow the instructor to override a Grade adjustment manually."
+# Every student in one editable table, beside the per-student panel.
+
+def test_the_override_table_round_trips():
+    from peerparley.grading import OV_ADJ, OV_PTS, override_rows, overrides_from_rows
+    df = team({"Ann": GOOD, "Bob": VAGUE, "Cid": GOOD},
+              dollars={"Ann": {"Bob": 20, "Cid": 50, "Eve": 30}})
+    teams = apply_overrides(compute(df, GradeSettings()), {"bob": {"adjust": -15}})
+    frame = override_rows(teams, {"bob": {"adjust": -15}})
+    rows = {r["Name"]: r for _, r in frame.iterrows()}
+    # The computed figure is shown beside the override, not replaced by it.
+    assert rows["Bob"][OV_ADJ] == -15
+    assert rows["Bob"]["Computed adjustment (%)"] == \
+        teams[0].members[[m.name for m in teams[0].members].index("Bob")].computed_signed_pct
+    assert pd.isna(rows["Ann"][OV_ADJ])
+    # Edit: set Ann, clear Bob, give Cid points.
+    edited = frame.copy()
+    edited.loc[edited["Name"] == "Ann", OV_ADJ] = -10
+    edited.loc[edited["Name"] == "Bob", OV_ADJ] = pd.NA
+    edited.loc[edited["Name"] == "Cid", OV_PTS] = 6
+    got = overrides_from_rows(edited, {"bob": {"adjust": -15}, "zed": {"adjust": -5}})
+    assert got == {"ann": {"adjust": -10.0}, "cid": {"points": 6},
+                   "zed": {"adjust": -5}}         # off-table override kept
+    final = {m.name: m for t in apply_overrides(compute(df, GradeSettings()), got)
+             for m in t.members}
+    assert final["Ann"].individual_score == 90 and final["Cid"].response_points == 6
+
+
+def test_an_unchanged_table_changes_nothing():
+    from peerparley.grading import override_rows, overrides_from_rows
+    df = team({"Ann": GOOD, "Bob": VAGUE})
+    ov = {"ann": {"adjust": -5.0, "points": 3}}
+    teams = apply_overrides(compute(df, GradeSettings()), ov)
+    assert overrides_from_rows(override_rows(teams, ov), ov) == ov

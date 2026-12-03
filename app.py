@@ -53,6 +53,10 @@ from peerparley.grading import (
     apply_overrides,
     review_adjustments,
     explain_adjustment,
+    override_rows,
+    overrides_from_rows,
+    OV_ADJ,
+    OV_PTS,
     compute,
     adjustment_note as grading_note,
     data_warnings as grading_warnings,
@@ -1513,6 +1517,58 @@ def _start_here(course: str, eval_no: str, chosen: bool = True) -> None:
                    "sees it. It stays off until you switch it on.")
 
 
+def _override_table(teams, course, eval_no, settings) -> None:
+    """Every student in one editable table: the computed adjustment and
+    response points beside a column for your own figure."""
+    import hashlib
+    ov = S.get("grade_overrides") or {}
+    frame = override_rows(teams, ov)
+    if frame.empty:
+        return
+    # The editor keeps its edits relative to the table it was given, so its
+    # key follows the overrides: once an edit is applied, it starts afresh
+    # from the new figures instead of replaying the edit on top of them.
+    _sig = hashlib.sha1(repr(sorted(ov.items())).encode()).hexdigest()[:10]
+    _slug = survey.slugify(course, eval_no)
+    cc = st.column_config
+    try:
+        edited = st.data_editor(
+            frame, key=f"ov_table_{_slug}_{_sig}", hide_index=True,
+            height=min(420, 38 + 35 * len(frame)), **FULL_WIDTH,
+            column_order=["Team", "Name", "Peer factor",
+                          "Computed adjustment (%)", OV_ADJ, "Score",
+                          "Computed response pts", OV_PTS, "Review"],
+            disabled=["Team", "Name", "Peer factor", "Computed adjustment (%)",
+                      "Score", "Computed response pts", "Review"],
+            column_config={
+                OV_ADJ: cc.NumberColumn(OV_ADJ, min_value=-100.0,
+                                        max_value=100.0, step=1.0,
+                                        format="%g",
+                                        help="Empty = use the computed figure."),
+                OV_PTS: cc.NumberColumn(OV_PTS, min_value=0, max_value=100,
+                                        step=1,
+                                        help="Empty = use the computed points."),
+                "Computed adjustment (%)": cc.NumberColumn(format="%g"),
+            })
+    except Exception as exc:  # noqa: BLE001 - the per-student panel still works
+        st.caption(f"The override table could not be shown here ({exc}); use "
+                   f"*One student's report* below.")
+        return
+    new_ov = overrides_from_rows(edited, ov)
+    if new_ov != ov:
+        S["grade_overrides"] = new_ov
+        st.rerun()
+    hi = (settings.max_multiplier - 1) * 100.0
+    lo = (settings.min_multiplier - 1) * 100.0
+    past = [r["Name"] for _, r in frame.iterrows()
+            if r[OV_ADJ] is not pd.NA and not pd.isna(r[OV_ADJ])
+            and (r[OV_ADJ] > hi + 1e-9 or r[OV_ADJ] < lo - 1e-9)]
+    if past:
+        st.warning(f"Outside the caps on the Grading rules tab ({lo:+g}% to "
+                   f"{hi:+g}%): {', '.join(past)}. Applied as you set them.",
+                   icon="✏️")
+
+
 def _override_changed(student_key: str, field: str, wkey: str) -> None:
     """A per-student override box changed: record it (saved with the rules)."""
     v = st.session_state.get(wkey)
@@ -1580,10 +1636,10 @@ def _student_report_panel(teams, course, eval_no, report, ai_reports,
         st.caption("⚑ " + _c.replace("$", "\\$"))
     wa, wp = _ov_wkeys(slug, m.key)
     mine = ov_all.get(m.key, {})
-    if wa not in st.session_state:
-        st.session_state[wa] = mine.get("adjust")
-    if wp not in st.session_state:
-        st.session_state[wp] = mine.get("points")
+    # Always from the saved overrides, so a figure typed in the override
+    # table shows here too (and the other way round, via the callback).
+    st.session_state[wa] = mine.get("adjust")
+    st.session_state[wp] = mine.get("points")
     c1, c2, c3 = st.columns([1.2, 1.2, 0.8], vertical_alignment="bottom")
     c1.number_input("Grade adjustment override (%)", min_value=-100.0,
                     max_value=100.0, value=None, step=1.0, format="%g",
@@ -2719,16 +2775,19 @@ with tabs[3]:
 
             # ---- Adjustments to review --------------------------------------
             _flagged = [(t.team, m) for t in teams for m in t.members if m.concerns]
+            # Closed by default (requested): the count in the heading says
+            # whether there is anything to look at.
             with st.expander(f"⚑ Adjustments to review ({len(_flagged)})",
-                             expanded=bool(_flagged)):
+                             expanded=False):
                 if not _flagged:
                     st.caption("Nothing stands out: no adjustment is out of "
                                "order, decided by one rater, at a cap, or "
                                "without written support.")
                 else:
                     st.caption("Worth a second look before grades go out. "
-                               "Nothing is changed automatically — use *One "
-                               "student's report* below to override a figure. "
+                               "Nothing is changed automatically — type your "
+                               "own figure in *Override grade adjustments* "
+                               "just below. "
                                "The same list, and the arithmetic for every "
                                "student, is in the instructor summary PDF.")
                     for _tm, _m in _flagged:
@@ -2737,6 +2796,16 @@ with tabs[3]:
                             f"{_m.individual_score:g}\n"
                             + "\n".join("- " + x.replace("$", "\\$")
                                         for x in _m.concerns))
+
+            # ---- Override grade adjustments, for any student --------------
+            st.markdown("##### Override grade adjustments")
+            st.caption(
+                "Type a grade adjustment (% of the team score — −10 means 90% "
+                "of it) or response points for any student; clear a cell to "
+                "go back to the computed figure. Overrides are not held to the "
+                "caps, apply to every report, email and the CSV, and belong to "
+                "this evaluation only.")
+            _override_table(teams, course, eval_no, settings)
 
             report = _report_settings(course, eval_no)
 
