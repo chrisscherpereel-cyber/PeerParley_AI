@@ -476,6 +476,36 @@ def _load_responses(slug: str, submissions: int):
     return len(long_df), prev
 
 
+def _bundle_sig(teams, narratives=None, reports=None) -> str:
+    """What a built pack of reports was made from: every figure on every
+    student's report, plus the approved AI narratives and report choices."""
+    import hashlib
+    extra = repr((sorted((narratives or {}).items()),
+                  sorted((k, sorted(v.items()) if isinstance(v, dict) else v)
+                         for k, v in (reports or {}).items())))
+    return _results_sig(teams) + hashlib.sha256(extra.encode("utf-8")).hexdigest()
+
+
+def _drop_if_stale(state_key: str, sig: str) -> bool:
+    """Forget a built pack when the results have changed since it was built.
+
+    The packs — the PDF bundle, the .eml files, the auto-send scripts — are
+    built when their button is pressed and kept. An override or a grading
+    rule changed afterwards used to leave the old pack downloadable, carrying
+    the old figures. Returns True when one was dropped, so the page can say so.
+    """
+    if S.get(state_key) is not None and S.get(state_key + "_sig") != sig:
+        S.pop(state_key, None)
+        S.pop(state_key + "_sig", None)
+        return True
+    return False
+
+
+_STALE_NOTE = ("Scores or report contents have changed since this pack was "
+               "built, so it was cleared — build it again to get the current "
+               "figures.")
+
+
 user = st.session_state.get("pp_user") or {"user": "admin", "name": "Administrator",
                                            "role": "admin", "source": "secrets"}
 is_admin = accounts.is_admin(user)
@@ -1137,6 +1167,14 @@ def _results_delivery(key, teams, roster, subj, body, attach_team, course, eval_
     """
     narratives = narratives or {}
     reports = reports or {}
+    # A pack built before a score changed carries the old figures: drop it.
+    # The email text and attachment choice count too, since they are in it.
+    _psig = _bundle_sig(teams, narratives, reports) + repr(
+        (subj, body, bool(attach_team), sorted((report or {}).items())))
+    _stale = [_drop_if_stale(f"{key}_emlzip", _psig),
+              _drop_if_stale(f"{key}_autozip", _psig)]
+    if any(_stale):
+        st.info(_STALE_NOTE, icon="🔄")
     m = st.selectbox("How do you want to send the feedback?", _RESULT_METHODS, key=f"{key}_m")
     if m.startswith(("Microsoft", "SMTP")):
         api, drafts = _api_and_drafts(m, key)
@@ -1169,6 +1207,7 @@ def _results_delivery(key, teams, roster, subj, body, attach_team, course, eval_
                                         course, eval_no, report=report,
                                         narratives=narratives,
                                         reports=reports)})
+            st.session_state[f"{key}_emlzip_sig"] = _psig
         if st.session_state.get(f"{key}_emlzip"):
             st.download_button("⬇ Download .eml zip", st.session_state[f"{key}_emlzip"],
                                "results_eml.zip", "application/zip",
@@ -1185,6 +1224,7 @@ def _results_delivery(key, teams, roster, subj, body, attach_team, course, eval_
                                         course, eval_no, report=report,
                                         narratives=narratives,
                                         reports=reports), "Results", drafts=drafts)
+            st.session_state[f"{key}_autozip_sig"] = _psig
             st.session_state[f"{key}_autodrafts"] = drafts
         if st.session_state.get(f"{key}_autozip"):
             _was_drafts = st.session_state.get(f"{key}_autodrafts", True)
@@ -2844,6 +2884,9 @@ with tabs[3]:
                                 label="confidential feedback (PDF)")
 
             st.markdown("##### Student & team PDFs")
+            _zsig = _bundle_sig(teams, narratives, ai_reports)
+            if _drop_if_stale("pdf_zip", _zsig):
+                st.info(_STALE_NOTE, icon="🔄")
             colA, colB = st.columns(2)
             if colA.button("Build all PDFs (zip)"):
                 zbuf = io.BytesIO()
@@ -2865,6 +2908,7 @@ with tabs[3]:
                                     report=ai_reports.get(m.key, report),
                                     narrative=narratives.get(m.key, "")))
                 S["pdf_zip"] = zbuf.getvalue()
+                S["pdf_zip_sig"] = _zsig
                 st.success("PDFs built.")
             if S.get("pdf_zip"):
                 colB.download_button("⬇ Download PDF bundle (zip)", S["pdf_zip"],

@@ -159,11 +159,27 @@ def main(workdir: str) -> int:
     check("Eval 1's rules come back with it",
           app.session_state["settings"].response_scoring == "quality")
 
+    # ---- build the PDF bundle and an email pack first (2.23.1) ------------
+    next(b for b in app.button if str(b.label) == "Build all PDFs (zip)").click().run()
+    app.session_state["res_m"] = "Download .eml files"
+    app.run()
+    next(b for b in app.button if b.key == "res_eml").click().run()
+    # Built, and still there after further reruns with nothing changed.
+    check("the packs are built",
+          app.session_state["pdf_zip"] is not None
+          and app.session_state["res_emlzip"] is not None)
+
     # ---- override one student's adjustment and points --------------------
     pick = next(s for s in app.selectbox if s.key == "report_pick")
     first = app.session_state["teams"][0].members[pick.value or 0]
     adj = next(n for n in app.number_input if str(n.label).startswith("Grade adjustment override"))
     adj.set_value(-20.0).run()
+    _has = lambda k: (k in app.session_state and app.session_state[k] is not None)  # noqa: E731
+    check("a score change clears the PDF bundle", not _has("pdf_zip"))
+    check("and the email pack", not _has("res_emlzip"))
+    _notes = " ".join(str(i.value) for i in app.info)
+    check("with a note to build them again",
+          _notes.count("build it again") >= 2, _notes[-300:])
     pts = next(n for n in app.number_input if str(n.label).startswith("Response points override"))
     pts.set_value(4).run()
     check("overrides render cleanly", not app.exception,

@@ -1,6 +1,6 @@
 # Release checklist
 
-What was validated before 2.23.0, and what to re-run before any future
+What was validated before 2.23.1, and what to re-run before any future
 release. Everything here is a command, so the answer is never a matter of
 opinion.
 

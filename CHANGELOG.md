@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.23.1 — built report packs clear themselves when a score changes
+
+Requested: *"make those built packs clear themselves automatically when a
+score changes, with a note to rebuild."*
+
+The PDF bundle (*Build all PDFs (zip)*) and the results email packs (.eml
+files and auto-send scripts on ⑤ Send feedback) are built when their button
+is pressed and kept. An override or a grading-rule change made afterwards
+used to leave the old pack downloadable, with the old figures in it. Each
+pack now remembers what it was built from — every figure on every report,
+the approved AI narratives and report choices, and for the email packs the
+subject, body and attachment choice — and is cleared as soon as any of that
+changes, with a note to build it again. Nothing is cleared while nothing
+changes.
+
+Checked in the real app (grading-rules driver): build the bundle and an .eml
+pack, override one student, and both are gone with the note shown twice.
+
 ## 2.23.0 — separate rounding for increases and deductions; sensitivity 0.75
 
 Requested: *"I would like to have a different rounding capability when moving
