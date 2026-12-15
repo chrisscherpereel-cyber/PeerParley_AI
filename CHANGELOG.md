@@ -1,5 +1,30 @@
 # Changelog
 
+## 2.24.0 — the team contribution sheet: each member's own words, nothing else
+
+Requested: *"the second feedback file that goes to the student … Team
+contribution should not contain the pay and performance but simply what each
+student on the team said that they contributed to the team in their
+self evaluation. This can be shared with all on the team."*
+
+- **The team contribution PDF** (the second attachment, sent to everyone on a
+  team) now lists each member by name with what they wrote in answer to the
+  self-evaluation's *your contribution* question — and nothing else. Gone: the
+  average dollars each member received and their performance label, which
+  handed the peer verdict on every teammate to the whole team. A member who
+  wrote nothing shows "No statement submitted."
+- **Named, and the question says so** (the instructor's choice). The default
+  wording of the question is now "… (Shared with your team, with your name.)"
+  instead of "(Shared anonymously.)". Surveys saved before keep their own
+  wording, so on ⑤ Send feedback a warning appears when a survey told students
+  this answer was anonymous and the team PDF is about to be attached — untick
+  the attachment to keep that promise, or reword the question before
+  collecting answers.
+- A statement now reaches the sheet even when the survey did not ask students
+  to rate themselves (it used to be dropped with the missing self-ratings).
+
+3 new tests (513 total); the old-wording warning was checked in the real app.
+
 ## 2.23.1 — built report packs clear themselves when a score changes
 
 Requested: *"make those built packs clear themselves automatically when a

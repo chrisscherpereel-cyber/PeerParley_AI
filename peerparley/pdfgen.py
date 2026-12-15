@@ -292,31 +292,40 @@ def build_individual_pdf(m: StudentResult, eval_no: str = "", course: str = "",
 # 2. Team self-reported contribution PDF
 # --------------------------------------------------------------------------- #
 def build_team_contribution_pdf(team: TeamResult, eval_no: str = "") -> bytes:
+    """The sheet every member of a team receives: what each of them said they
+    contributed, in their own words, from their self-evaluation.
+
+    It used to list each member's average dollars received and performance
+    label — the peer verdict on every teammate, handed to the whole team.
+    It now carries only what each student wrote about their own work, under
+    their name; no allocation, rating, score or label.
+    """
     buf = io.BytesIO()
     c = canvas.Canvas(buf, pagesize=letter)
-    y = _header(c, "Team Contributions", f"Team {team.team}")
-    c.setFillColor(B.GREY); c.setFont("Helvetica", 9)
-    c.drawString(MARGIN, y, "Self-reported allocation of 100 points across the team.")
-    y -= 26
-    c.setFillColor(B.NAVY); c.setFont("Helvetica-Bold", 10)
-    c.drawString(MARGIN, y, "Member")
-    c.drawString(MARGIN + 3.0 * inch, y, "Avg received")
-    c.drawString(MARGIN + 4.4 * inch, y, "Performance")
+    y = _header(c, "Team Contributions",
+                f"Team {team.team}" + (f"  ·  Evaluation {eval_no}" if eval_no else ""))
+    y = _wrap(c, "In each member's own words: what they said they contributed to "
+                 "the team, from their self-evaluation.", MARGIN, y,
+              PAGE_W - 2 * MARGIN, "Helvetica", 9.5, 13, B.GREY)
     y -= 6
-    c.setStrokeColor(B.GREY_LIGHT); c.setLineWidth(1)
-    c.line(MARGIN, y, PAGE_W - MARGIN, y); y -= 16
-    for m in team.members:
-        c.setFillColor(B.NAVY); c.setFont("Helvetica", 10)
-        c.drawString(MARGIN, y, m.name)
-        avg = (sum(m.received_breakdown) / len(m.received_breakdown)) if m.received_breakdown else 0
-        c.drawString(MARGIN + 3.0 * inch, y, f"{avg:.1f} / {m.expected_share:g}")
-        col = {"High": B.GREEN, "Expected": B.GREY, "Adequate": B.GREY,
-               "Low": B.AMBER}.get(m.performance, B.GREY)
-        c.setFillColor(col); c.setFont("Helvetica-Bold", 9)
-        c.drawString(MARGIN + 4.4 * inch, y, m.performance)
-        y -= 18
-        if y < MARGIN + inch:
-            _footer(c); c.showPage(); y = PAGE_H - MARGIN
+    c.setStrokeColor(B.GREEN_LIGHT); c.setLineWidth(1.5)
+    c.line(MARGIN, y, PAGE_W - MARGIN, y); y -= 20
+    for m in sorted(team.members, key=lambda mm: (mm.name or "").lower()):
+        if y < MARGIN + 1.1 * inch:
+            _footer(c, "Team contribution summary — shared with the whole team.")
+            c.showPage(); y = PAGE_H - MARGIN
+        c.setFillColor(B.NAVY); c.setFont("Helvetica-Bold", 11)
+        c.drawString(MARGIN, y, m.name); y -= 15
+        said = (getattr(m, "self_contribution", "") or "").strip()
+        if said:
+            y = _wrap(c, said, MARGIN + 0.15 * inch, y,
+                      PAGE_W - 2 * MARGIN - 0.15 * inch, "Helvetica", 10, 14,
+                      B.NAVY)
+        else:
+            y = _wrap(c, "No statement submitted.", MARGIN + 0.15 * inch, y,
+                      PAGE_W - 2 * MARGIN - 0.15 * inch, "Helvetica-Oblique",
+                      9.5, 13, B.GREY)
+        y -= 12
     _footer(c, "Team contribution summary — shared with the whole team.")
     c.showPage(); c.save()
     return buf.getvalue()

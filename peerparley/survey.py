@@ -118,10 +118,13 @@ DEFAULT_SURVEY: Dict = {
                           "$100. You are not paying yourself."),
     "points_total": 100,
 
-    # ---- Your own contribution (released anonymously) ----
+    # ---- Your own contribution (shared with the team, by name) ----
+    # Since 2.24.0 each member's statement goes to the whole team, under
+    # their name, on the team contribution sheet — so the question says so.
     "ask_self_contribution": True,
     "self_contribution_prompt": ("Briefly describe YOUR significant contributions to the "
-                                 "team's performance. (Shared anonymously.)"),
+                                 "team's performance. (Shared with your team, with "
+                                 "your name.)"),
 
     # ---- Confidential note to the instructor ----
     "ask_confidential": True,
@@ -1721,12 +1724,17 @@ def self_evaluations(vault: Vault, slug: str) -> Dict:
         answers = resp.get("members") or {}
         self_ans = (answers.get(str(members[pos].get("id", "")))
                     or answers.get(str(pos)))
-        if not self_ans:
+        said = str(resp.get("self_contribution", "") or "").strip()
+        # A survey can ask for the student's own contribution without asking
+        # them to rate themselves; their statement must still reach the team
+        # contribution sheet.
+        if not self_ans and not said:
             continue
+        self_ans = self_ans or {}
         out[(team, _nk(members[pos]["name"]))] = {
             "ratings": self_ans.get("ratings"),
             "rank": _rank_num(self_ans.get("rank")),
-            "self_contribution": resp.get("self_contribution", ""),
+            "self_contribution": said,
         }
     return out
 

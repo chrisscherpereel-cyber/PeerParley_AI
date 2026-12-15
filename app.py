@@ -1332,7 +1332,19 @@ def _results_composer(course, eval_no, saved_cfg, screen_cfg, report):
     subject_t = st.text_input("Subject template", default_subject, key="res_subj")
     body_t = _email_body(default_body, key="results_body", height=200)
     attach_team = st.checkbox("Attach team-contribution PDF", value=True,
-                              key="res_attach_team")
+                              key="res_attach_team",
+                              help="Every member of a team gets the same sheet: "
+                                   "what each of them said they contributed, "
+                                   "from their self-evaluation, under their "
+                                   "name. No dollars, scores or labels.")
+    # Surveys saved before 2.24.0 told students this answer was anonymous.
+    _prompt = str((saved_cfg or {}).get("self_contribution_prompt") or "")
+    if attach_team and "anonym" in _prompt.lower():
+        st.warning("This survey told students their own-contribution answer "
+                   "would be **shared anonymously**, but the team contribution "
+                   "PDF shows each statement under the student's name. Untick "
+                   "the attachment to keep that promise, or reword the question "
+                   "on tab ① before collecting answers.", icon="👥")
 
     # The same preview the invitation and reminder get: one real student's
     # message, rendered.

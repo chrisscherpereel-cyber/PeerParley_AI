@@ -401,6 +401,9 @@ class StudentResult:
     # 7-point scale. NaN when the student did not rate themselves, or when no
     # peer ratings exist to compare with. See `self_peer_gap`.
     self_gap: float = float("nan")
+    # What the student said they contributed, in their self-evaluation —
+    # shared with their team on the team contribution sheet.
+    self_contribution: str = ""
     # ---- comments received (split for the feedback report) ----
     public_comments: List[str] = field(default_factory=list)
     contributions: List[str] = field(default_factory=list)   # "what teammates valued"
@@ -915,6 +918,7 @@ def compute(
                 self_team_player=self_letters[0], self_quantity=self_letters[1],
                 self_quality=self_letters[2], self_effect=self_letters[3],
                 self_gap=self_peer_gap(self_vals, peer_vals),
+                self_contribution=str((se or {}).get("self_contribution") or "").strip(),
                 public_comments=all_pub, contributions=recv_contrib, improvements=recv_improve,
                 confidential_comments=conf.get(k, []),
                 received_breakdown=[round(x, 1) for x in rec],

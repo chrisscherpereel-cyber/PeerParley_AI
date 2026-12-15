@@ -280,3 +280,64 @@ def test_with_a_working_key_the_setup_screen_never_offers_a_new_one():
     branch = render.split("new_fernet_key()", 1)[0][-900:]
     assert "elif not missing_key:" in branch, (
         "new_fernet_key() must only be reachable when there is no usable key")
+
+
+# --------------------------------------------------------------------------- #
+# The team contribution sheet carries only what each member said (2.24.0)
+# --------------------------------------------------------------------------- #
+# Requested: "the second feedback file that goes to the student … Team
+# contribution should not contain the pay and performance but simply what each
+# student on the team said that they contributed to the team in their self
+# evaluation. This can be shared with all on the team."
+
+def test_the_team_sheet_shows_each_members_own_words_and_nothing_else():
+    names = ["Ann Apple", "Bob Brown", "Cid Cole"]
+    said = {("7", "ann apple"): {"ratings": [6, 6, 6, 6], "rank": 1,
+                                  "self_contribution": "I built the financial model."},
+            ("7", "bob brown"): {"ratings": None, "rank": None,
+                                  "self_contribution": "I ran our weekly meetings."}}
+    teams = compute(_section({"7": names}), GradeSettings(), self_evals=said)
+    text, _ = _text(pdfgen.build_team_contribution_pdf(teams[0], "2"))
+    flat = " ".join(text.split())
+    assert "I built the financial model." in flat
+    assert "I ran our weekly meetings." in flat
+    assert "No statement submitted." in flat           # Cid wrote nothing
+    for name in names:
+        assert name in flat
+    # Not on it any more: the peer verdict on every teammate.
+    for gone in ("Avg received", "Performance", "High", "Adequate", "Low",
+                 "Expected", "/ 50"):
+        assert gone not in flat, gone
+
+
+def test_the_statement_arrives_even_without_self_ratings(tmp_path, monkeypatch):
+    from cryptography.fernet import Fernet
+    from peerparley import survey
+    from peerparley import vault as vmod
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("FERNET_KEY", Fernet.generate_key().decode())
+    monkeypatch.setenv("VAULT_BACKEND", "local")
+    monkeypatch.setenv("VAULT_FOLDER", "team-sheet")
+    vmod.clear_cache()
+    v = vmod.Vault()
+    rows = [{"First Name": f, "Last Name": "Lee", "Email": f"{f}@x.edu",
+             "Team": "1"} for f in ("Ann", "Bob", "Cid")]
+    slug, saved = survey.save_setup("TS101", "1", pd.DataFrame(rows),
+                                    dict(survey.DEFAULT_SURVEY), vault=v)
+    ann, bob, cid = saved["1"]
+    # Ann answered about her teammates only — no rating of herself.
+    survey.save_response_by_id(v, slug, ann["id"], {
+        "slug": slug, "team": "1", "evaluator": ann["name"],
+        "members": {bob["id"]: {"alloc": 50}, cid["id"]: {"alloc": 50}},
+        "self_contribution": "  I wrote the market analysis.  "})
+    se = survey.self_evaluations(v, slug)
+    got = next(x for k, x in se.items() if k[1] == "ann lee")
+    assert got["self_contribution"] == "I wrote the market analysis."
+    assert got["ratings"] is None
+
+
+def test_the_question_now_says_it_is_shared_by_name():
+    from peerparley import survey
+    prompt = survey.DEFAULT_SURVEY["self_contribution_prompt"]
+    assert "anonym" not in prompt.lower()
+    assert "with your name" in prompt
