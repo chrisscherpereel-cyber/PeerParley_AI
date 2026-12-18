@@ -1,5 +1,54 @@
 # Changelog
 
+## 2.25.0 — comprehensive feedback scoring with coaching, and a clearer student report
+
+Requested: *"In the results and reports section the instructor should be able
+to see the team contribution report … put the following selection in a drop
+down … and allow for a comprehensive evaluation with feedback … The scoring of
+feedback should be based on an allocation of points that the instructor inputs
+(for all options …) … The final report should give a clear indication of the
+peer performance score and the peer feedback score (with explanations of each
+- do not reveal how they were calculated). Make changes to the student report
+to make it more informative and helpful with quality graphics."*
+
+- **A dropdown for feedback scoring** on ③ Grading rules: *Rough* (default),
+  *Quality*, and the new *Comprehensive*. All three score out of **Points for
+  the feedback each student writes**, which the instructor sets (1–100); rough
+  gives about 0 / 50 / 70 / 100% of it.
+- **Comprehensive scoring** follows the feedback guides supplied with the
+  request (Boud; the feedback workbook's five steps; CORBS, Plus/Delta and
+  Stop/Start/Continue; I Like / I Wish / What If). Seven qualities of what a
+  student wrote: a real comment for every teammate (copies count once),
+  specific, explains the impact, suggests a next step, balanced, about
+  behaviour not the person, and numbers that tell teammates apart. Weights are
+  in GRADING.md.
+- **Coaching in the student's report** under comprehensive scoring: the seven
+  qualities as bars marked *Strong / Partly there / Not yet* (no numbers),
+  what they did well, up to five tips, their best comment quoted with why it
+  works, their weakest quoted with how to rework it, and an I Like / I Wish /
+  What If model with an example. Can be switched off under *What students see*.
+- **Optional AI coaching** (when the AI feedback writer is on): on ④ Results &
+  reports the instructor can draft a short personal paragraph of coaching per
+  student, edit it and approve it; only approved coaching written from the
+  student's current comments is printed. The model sees only that student's own
+  comments, with teammates' names removed — never comments about them, scores
+  or confidential notes. Stored encrypted per evaluation and deleted with it.
+- **The student report, redesigned.** Two score cards open it: **Peer
+  performance score** (their individual score, out of the team score, with a
+  ring graphic and a plain explanation) and **Peer feedback score** (points out
+  of the instructor's maximum, with a plain explanation) — neither says how it
+  was calculated; the old "written-comment support" percentage is gone from
+  the student's copy. Rating bars are colour-coded by grade with the student's
+  self-rating marked and a note when they rated themselves much higher or
+  lower; rough and quality scoring get a short "Making your feedback count"
+  box.
+- **Team contribution report preview** on ④ Results & reports: pick a team to
+  read (and download) the sheet that can go with the results on ⑤.
+- The instructor's one-student panel shows how that student's feedback
+  measured up on each quality.
+
+22 new tests (535 total), including the real page driven end to end.
+
 ## 2.24.0 — the team contribution sheet: each member's own words, nothing else
 
 Requested: *"the second feedback file that goes to the student … Team

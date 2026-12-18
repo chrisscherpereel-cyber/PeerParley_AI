@@ -147,6 +147,7 @@ DEFAULT_SURVEY: Dict = {
         "focus": True,              # "Where to focus next"
         "response_quality": True,   # "The feedback you gave" (Q + points)
         "narrative": True,          # v2: the approved AI summary, when one exists
+        "coaching": True,           # 2.25.0: coaching on the feedback they wrote
     },
 }
 
@@ -1342,8 +1343,9 @@ def survey_objects(vault: Vault, slug: str) -> List[str]:
     except Exception:  # noqa: BLE001
         names = set()
     wanted = []
+    from .coach_ai import key as coaching_key
     for fixed in (key_survey(slug), key_roster(slug), drafts_key(slug),
-                  key_grading(slug)):
+                  key_grading(slug), coaching_key(slug)):
         if fixed in names:
             wanted.append(fixed)
     wanted += sorted(n for n in names if str(n).startswith(_resp_prefix(slug)))

@@ -196,7 +196,10 @@ def _results_sig(teams) -> str:
                 m.team_player, m.quantity, m.quality, m.effect,
                 m.self_responded, m.no_peer_input,
                 len(m.confidential_comments),
-                sum(len(c) for c in m.confidential_comments))))
+                sum(len(c) for c in m.confidential_comments),
+                m.response_max, m.response_note,
+                hashlib.sha256(repr(m.coaching).encode("utf-8")).hexdigest()[:12],
+                len(m.self_contribution or ""))))
     return hashlib.sha256("\n".join(bits).encode("utf-8")).hexdigest()
 
 
@@ -898,11 +901,15 @@ change, −3% becomes −5%, −8% becomes −10%. Choose 1% steps if you want s
 differences to show.
 
 **4. Feedback points** — each student also earns points (default up to **10**)
-for **the feedback *they* wrote** about teammates. Two ways to score it: *rough*
-(the default) — **0** no submission, **5** very little feedback and little
-distinction between teammates, **7** some feedback but not constructive, **10**
-constructive feedback — or *quality* (continuous — length, specifics, and
-whether it looks copy-pasted).
+for **the feedback *they* wrote** about teammates, out of the points you set.
+Three ways to score it: *rough* (the default) — **0** no submission, about
+**50%** very little feedback and little distinction between teammates, about
+**70%** some feedback but not constructive, **100%** constructive feedback;
+*quality* (continuous — length, specifics, and whether it looks copy-pasted);
+or *comprehensive* — scored against good-feedback practice (a comment for every
+teammate, specific, explains the impact, suggests a next step, balanced, about
+behaviour not the person), with coaching in each student's report on how to
+write better feedback next time.
 
 **Overrides.** On **④ Results & reports**, under *One student's report*, you
 can replace any student's grade adjustment or feedback points by hand. Their
@@ -1598,6 +1605,110 @@ def _ov_wkeys(slug: str, student_key: str):
     return f"ov_adj_{h}", f"ov_pts_{h}"
 
 
+def _coaching_panel(teams, ai_settings, course, eval_no) -> dict:
+    """Comprehensive feedback scoring: built-in coaching is always in the
+    reports; with the AI feedback writer on, the instructor can also have it
+    draft personal coaching for each student, edit it, and approve it.
+
+    Returns {student key: approved text}. Only approved drafts written from
+    the student's current comments are returned, so nothing unreviewed or out
+    of date reaches a report.
+    """
+    from peerparley import coach_ai
+    st.markdown("##### Coaching on the feedback students wrote")
+    st.caption("Comprehensive scoring is on, so every student's report shows "
+               "how their feedback measured up, what they did well, their own "
+               "comments as examples and how to improve them. Nothing about "
+               "how the score was calculated is shown.")
+    if not ai_settings.enabled:
+        st.caption("Optional: turn on the AI feedback writer in the sidebar to "
+                   "also draft a personal paragraph of coaching for each "
+                   "student, for you to review before it is sent.")
+        return {}
+    slug = survey.slugify(course, eval_no)
+    if S.get("_coach_slug") != slug:
+        drafts, err = coach_ai.load(vault_now(), slug)
+        S["ai_coaching"] = drafts
+        S["_coach_slug"] = slug
+        if err:
+            st.warning(err)
+    drafts = S.setdefault("ai_coaching", {})
+    members = [m for t in teams for m in t.members if coach_ai.can_draft(m.coaching)]
+    if not members:
+        st.caption("No student wrote any feedback yet, so there is nothing to coach.")
+        return {}
+    ready, why = ai_settings.ready()
+    todo = [m for m in members if coach_ai.current(drafts, m) is None]
+    if not ready:
+        st.warning(why)
+    elif todo:
+        st.caption("The model sees only each student's own comments, with "
+                   "teammates' names removed: never comments about them, "
+                   "scores, or confidential notes.")
+        if st.button(f"Draft AI coaching for {len(todo)} student(s)",
+                     key="coach_draft"):
+            from peerparley import feedback_ai as _fai
+            client = _fai.make_client(ai_settings)
+            bar = st.progress(0.0)
+            failed = []
+            for i, m in enumerate(todo, 1):
+                try:
+                    text = coach_ai.draft(client, m.coaching)
+                    drafts[m.key] = {"text": text, "approved": False,
+                                     "fp": coach_ai.fingerprint(m.coaching)}
+                except Exception as exc:  # noqa: BLE001
+                    failed.append(f"{m.name}: {exc}")
+                bar.progress(i / len(todo))
+            ok, err = coach_ai.save(vault_now(), slug, drafts)
+            if not ok:
+                st.warning(f"Drafted, but not saved: {err}")
+            if failed:
+                st.warning("Could not draft for " + str(len(failed))
+                           + " student(s): " + "; ".join(failed[:3]))
+            st.rerun()
+    have = [m for m in members if coach_ai.current(drafts, m)]
+    n_ok = sum(1 for m in have if coach_ai.current(drafts, m).get("approved"))
+    if not have:
+        return {}
+    st.caption(f"{len(have)} drafted · {n_ok} approved. Only approved coaching "
+               "goes into the reports.")
+    labels = [("✓ " if coach_ai.current(drafts, m).get("approved") else "• ")
+              + m.name for m in have]
+    j = st.selectbox("Review a student's coaching", range(len(have)),
+                     format_func=lambda k: labels[k], key="coach_pick")
+    m = have[j or 0]
+    d = coach_ai.current(drafts, m)
+
+    def _save_one(key, tkey, akey):
+        cur = drafts.get(key) or {}
+        cur["text"] = st.session_state.get(tkey, cur.get("text", ""))
+        cur["approved"] = bool(st.session_state.get(akey, False))
+        drafts[key] = cur
+        coach_ai.save(vault_now(), slug, drafts)
+
+    tkey, akey = f"coach_txt_{m.key}", f"coach_ok_{m.key}"
+    st.session_state.setdefault(tkey, d.get("text", ""))
+    st.session_state.setdefault(akey, bool(d.get("approved")))
+    st.text_area("Coaching (edit freely)", key=tkey, height=170,
+                 on_change=_save_one, args=(m.key, tkey, akey))
+    c1, c2 = st.columns(2)
+    c1.checkbox("Approved for this student's report", key=akey,
+                on_change=_save_one, args=(m.key, tkey, akey))
+
+    def _approve_all():
+        for mm in have:
+            dd = drafts.get(mm.key) or {}
+            dd["approved"] = True
+            drafts[mm.key] = dd
+            st.session_state[f"coach_ok_{mm.key}"] = True
+        coach_ai.save(vault_now(), slug, drafts)
+
+    if n_ok < len(have):
+        c2.button(f"Approve all {len(have)} drafted", key="coach_ok_all",
+                  on_click=_approve_all)
+    return coach_ai.approved(drafts, members)
+
+
 def _student_report_panel(teams, course, eval_no, report, ai_reports,
                           narratives, settings) -> None:
     """Pick a student; override their adjustment or points; preview the report.
@@ -1630,6 +1741,11 @@ def _student_report_panel(teams, course, eval_no, report, ai_reports,
         + (f" — {m.response_note}" if m.response_note else ""))
     st.caption("**How the adjustment was reached:** "
                + explain_adjustment(m, settings).replace("$", "\\$"))
+    if m.coaching and m.coaching.get("criteria"):
+        _marks = {True: "✓", None: "◐", False: "✗"}
+        st.caption("**Feedback they wrote:** " + " · ".join(
+            f"{c['label']} {_marks[True if c['score'] >= 0.8 else (None if c['score'] >= 0.4 else False)]}"
+            for c in m.coaching["criteria"]))
     for _c in (m.concerns or []):
         st.caption("⚑ " + _c.replace("$", "\\$"))
     wa, wp = _ov_wkeys(slug, m.key)
@@ -2063,20 +2179,29 @@ with tabs[0]:
 
     cur.setdefault("report", dict(getattr(survey, "REPORT_DEFAULTS", {
         "performance": True, "grade_adjustment": True, "dimensions": True,
-        "pay_grade": True, "valued": True, "focus": True, "response_quality": True})))
+        "pay_grade": True, "valued": True, "focus": True, "response_quality": True,
+        "coaching": True})))
     with st.expander("What students see in their feedback report"):
         st.caption("Choose which sections appear on each student's feedback PDF. "
                    "Grading is unaffected — this only changes what's shown to students.")
         rp = dict(cur["report"])
         rp["performance"] = st.checkbox("Performance label (High / Adequate / Low)",
                                         value=rp.get("performance", True))
-        rp["grade_adjustment"] = st.checkbox("Grade-adjustment meter (± vs team score)",
-                                             value=rp.get("grade_adjustment", True))
+        rp["grade_adjustment"] = st.checkbox(
+            "Peer performance score (their score, with a plain explanation)",
+            value=rp.get("grade_adjustment", True))
         rp["dimensions"] = st.checkbox("Rating meters + dimension letter grades",
                                        value=rp.get("dimensions", True))
         rp["pay_grade"] = st.checkbox("Pay grade", value=rp.get("pay_grade", True))
-        rp["response_quality"] = st.checkbox("“The feedback you gave” (your Q + points)",
-                                             value=rp.get("response_quality", True))
+        rp["response_quality"] = st.checkbox(
+            "Peer feedback score (points for the feedback they wrote)",
+            value=rp.get("response_quality", True))
+        rp["coaching"] = st.checkbox(
+            "Coaching on the feedback they wrote (comprehensive scoring)",
+            value=rp.get("coaching", True),
+            help="Shown when feedback is scored Comprehensive on ③ Grading "
+                 "rules: how their feedback measured up, what they did well, "
+                 "their own comments as examples and how to improve them.")
 
         # ---- written feedback: narrative, raw comments, or both ----------
         st.markdown("###### Written feedback")
@@ -2553,30 +2678,43 @@ with tabs[2]:
                       help="0 means peers do not move the grade at all; 1 means the "
                            "full effect of their ratings. Default 0.75.")
     with c2:
-        maxpts = st.number_input("Points for feedback quality", 1, 40,
-                                 int(_gs0.max_comment_points),
+        maxpts = st.number_input("Points for the feedback each student writes",
+                                 1, 100, int(_gs0.max_comment_points),
                                  key=f"gs_pts_{_gk}",
-                                 help="Points a student earns for the feedback "
-                                      "THEY wrote about teammates. Default 10.")
-    _scorings = ["rough", "quality"]
-    resp_scoring = st.radio(
-        "How to score the feedback each student wrote",
-        _scorings, key=f"gs_resp_{_gk}",
-        index=_scorings.index(_gs0.response_scoring)
-        if _gs0.response_scoring in _scorings else 0,
-        format_func=lambda x: {
-            "quality": "Quality — continuous, from how specific and substantive "
-                       "each comment is",
-            "rough": "Rough — four tiers: 0 / 5 / 7 / 10 (default)",
-        }[x],
-        horizontal=True,
-        help="Rough scoring: 0 no submission · 5 very little feedback and little "
-             "distinction between teammates · 7 some feedback but not "
-             "constructive · 10 constructive feedback (specific comments for at "
-             "least half of their teammates). Points scale with the number "
-             "above, so at 10 they are exactly 0 / 5 / 7 / 10.")
+                                 help="The points a student can earn for the "
+                                      "feedback THEY wrote about teammates. "
+                                      "Every scoring method below scores out "
+                                      "of this number. Default 10.")
+    # Plain labels as the options: a keyed selectbox with a format_func is
+    # awkward to drive in tests, and the labels are what the instructor reads.
+    _resp_labels = {
+        "rough": "Rough — four tiers: 0 / 50 / 70 / 100% of the points (default)",
+        "quality": "Quality — continuous, from how specific and substantive "
+                   "each comment is",
+        "comprehensive": "Comprehensive — scored against good-feedback "
+                         "practice, with coaching in each student's report",
+    }
+    _resp_by_label = {v: k for k, v in _resp_labels.items()}
+    _resp_opts = list(_resp_labels.values())
+    _resp_pick = st.selectbox(
+        "How to score the feedback each student wrote", _resp_opts,
+        key=f"gs_resp_{_gk}",
+        index=_resp_opts.index(_resp_labels.get(_gs0.response_scoring,
+                                                _resp_labels["rough"])),
+        help="All three score out of the points above. Rough: 0 no submission · "
+             "50% very little feedback and little distinction between "
+             "teammates · 70% some feedback but not constructive · 100% "
+             "constructive feedback (specific comments for at least half of "
+             "their teammates). Quality: the average specificity of their "
+             "comments. Comprehensive: how well their comments follow "
+             "good-feedback practice — a comment for every teammate, "
+             "specific, explaining the impact, suggesting a next step, "
+             "balanced, about behaviour rather than the person — and each "
+             "student's report coaches them on writing better feedback next "
+             "time.")
+    resp_scoring = _resp_by_label.get(_resp_pick, "rough")
+    _m = int(maxpts)
     if resp_scoring == "rough":
-        _m = int(maxpts)
         st.caption(
             f"Rough tiers at {_m} points: **0** no submission · "
             f"**{round(_m * 0.5)}** submitted, but under five words per teammate "
@@ -2584,6 +2722,20 @@ with tabs[2]:
             f"some feedback, not constructive · **{_m}** constructive — a specific, "
             f"substantive comment for at least half of their teammates. Each "
             f"student's reason is on their row in the results.")
+    elif resp_scoring == "quality":
+        st.caption(f"Scored 0–{_m} from how specific and substantive each "
+                   f"student's comments are, averaged over their teammates.")
+    else:
+        st.caption(
+            f"Scored 0–{_m} against seven qualities of useful feedback: a "
+            f"comment for every teammate, specific, explains the impact, "
+            f"suggests a next step, balanced, about behaviour not the person, "
+            f"and ratings that tell teammates apart. Each student's report "
+            f"shows how their feedback measured up (without the arithmetic), "
+            f"what they did well, quotes from their own comments and how to "
+            f"improve them, and a simple model to use next time. With the AI "
+            f"feedback writer on, you can also have it draft personal "
+            f"coaching for you to approve on **④ Results & reports**.")
     c3, c4 = st.columns(2)
     with c3:
         max_inc = st.slider("Maximum INCREASE (bonus cap, %)", 0, 50,
@@ -2841,6 +2993,12 @@ with tabs[3]:
             if narratives:
                 st.caption(f"{len(narratives)} approved narrative(s) will be "
                            "included in the PDFs and emails below.")
+            if settings.response_scoring == "comprehensive":
+                # Approved AI coaching goes onto these (per-run) results, so
+                # every report path below and on ⑤ carries it.
+                from peerparley import coach_ai as _cai
+                _cai.attach(teams, _coaching_panel(teams, ai_settings,
+                                                   course, eval_no))
             st.divider()
 
             st.markdown("##### Instructor reports")
@@ -2926,6 +3084,25 @@ with tabs[3]:
                 colB.download_button("⬇ Download PDF bundle (zip)", S["pdf_zip"],
                                      f"peerparley_{course or 'section'}_eval{eval_no}.zip",
                                      "application/zip")
+            # The sheet each team can receive with their results (⑤), so the
+            # instructor can read it before sending.
+            if st.checkbox("Show a team contribution report on screen",
+                           key="prev_team_sheet",
+                           help="What each member said they contributed, in "
+                                "their own words and under their name. It can "
+                                "be attached to every team member's results "
+                                "email on ⑤."):
+                _tnames = [t.team for t in teams]
+                _ti = st.selectbox("Team", range(len(teams)),
+                                   format_func=lambda k: f"Team {_tnames[k]}",
+                                   key="team_sheet_pick")
+                _tt = teams[_ti or 0]
+                _tpdf = pdfgen.build_team_contribution_pdf(_tt, eval_no)
+                st.download_button("⬇ This team's contribution report (PDF)",
+                                   _tpdf, f"team_{_tt.team}_contributions.pdf",
+                                   "application/pdf", key="team_sheet_dl")
+                _render_pdf(_tpdf, key="team_sheet_preview",
+                            label=f"Team {_tt.team} contribution report (PDF)")
 
             # ---- One student's report: overrides and preview ---------------
             st.markdown("##### One student's report")

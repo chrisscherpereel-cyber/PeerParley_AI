@@ -73,10 +73,14 @@ calculations:
   grade, agreement `A`, support `Q`, **response-quality points**, multiplier,
   grade Δ, and performance, with a legend. Download it directly from Review &
   PDFs, or in the full zip.
-- **Student feedback PDF** — styled like the original project: rating meters
-  (teammates' average with your self-rating tick and peer/self letter badges),
-  performance + pay grade + grade-adjustment meter, "What your teammates valued"
-  and "Where to focus next", and "The feedback you gave" (your Q + points).
+- **Student feedback PDF** (redesigned in 2.25.0) — two score cards with ring
+  graphics: *Peer performance score* (their individual score out of the team
+  score, with the performance label) and *Peer feedback score* (points out of
+  the instructor's maximum), each explained in plain words without the
+  calculation; pay grade; colour-coded rating bars (teammates' average, a
+  marker for the self-rating, peer/self letter badges); "What your teammates
+  valued" and "Where to focus next"; and, under comprehensive feedback
+  scoring, coaching on the feedback they wrote (see GRADING.md).
 
 With only allocation + comments (a plain Qualtrics export), the engine degrades
 gracefully — the dimension/ranking fields are simply blank.

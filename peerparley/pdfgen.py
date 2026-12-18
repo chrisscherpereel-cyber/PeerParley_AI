@@ -17,6 +17,7 @@ import io
 import math
 from typing import List
 
+from reportlab.lib.colors import HexColor
 from reportlab.lib.pagesizes import letter, landscape
 from reportlab.lib.units import inch
 from reportlab.lib.utils import simpleSplit
@@ -118,25 +119,6 @@ def _bullets(c, y, items, color, empty="None submitted this cycle."):
     return y
 
 
-def _grade_meter(c, x, y, w, signed_pct):
-    h = 0.28 * inch
-    c.setFillColor(B.GREY_LIGHT)
-    c.roundRect(x, y, w, h, 4, fill=1, stroke=0)
-    mid = x + w / 2
-    c.setStrokeColor(B.GREY); c.setLineWidth(1)
-    c.line(mid, y - 2, mid, y + h + 2)
-    frac = max(-1, min(1, signed_pct / 15.0))
-    c.setFillColor(B.grade_color(signed_pct))
-    if frac >= 0:
-        c.roundRect(mid, y + 3, (w / 2) * frac, h - 6, 3, fill=1, stroke=0)
-    else:
-        bw = (w / 2) * abs(frac)
-        c.roundRect(mid - bw, y + 3, bw, h - 6, 3, fill=1, stroke=0)
-    c.setFillColor(B.NAVY); c.setFont("Helvetica-Bold", 11)
-    c.drawCentredString(x + w / 2, y + h + 6,
-                        f"{'+' if signed_pct >= 0 else ''}{signed_pct:g}% vs team score")
-
-
 def _perf_pill(c, x, y, label):
     colors = {"High": B.GREEN, "Expected": B.GREY, "Adequate": B.GREY, "Low": B.AMBER}
     col = colors.get(label, B.GREY)
@@ -147,36 +129,229 @@ def _perf_pill(c, x, y, label):
     c.drawCentredString(x + w / 2, y + 0.08 * inch, label.upper())
 
 
-def _dim_meter(c, x, y, label, peer_val, peer_letter, self_val, self_letter, show_self):
-    """One dimension row: label · filled bar (peer avg) · self tick · letter badges."""
-    bar_x = x + 1.55 * inch
-    bar_w = 2.35 * inch
-    h = 0.16 * inch
-    c.setFont("Helvetica", 9.5); c.setFillColor(B.NAVY)
-    c.drawString(x, y + 1, label)
-    c.setFillColor(B.GREY_LIGHT)
-    c.roundRect(bar_x, y, bar_w, h, 3, fill=1, stroke=0)
-    pv = 0.0 if _is_nan(peer_val) else max(0.0, min(1.0, peer_val))
-    c.setFillColor(B.GREEN)
-    c.roundRect(bar_x, y, bar_w * pv, h, 3, fill=1, stroke=0)
-    if show_self and not _is_nan(self_val):
-        sx = bar_x + bar_w * max(0.0, min(1.0, self_val))
-        c.setStrokeColor(B.NAVY); c.setLineWidth(1.6)
-        c.line(sx, y - 2, sx, y + h + 2)
-    # letter badges
-    c.setFont("Helvetica-Bold", 10); c.setFillColor(B.NAVY)
-    c.drawString(bar_x + bar_w + 8, y, peer_letter or "—")
-    if show_self:
-        c.setFont("Helvetica", 9); c.setFillColor(B.GREY)
-        c.drawString(bar_x + bar_w + 34, y, (self_letter or "—"))
-
-
 # --------------------------------------------------------------------------- #
 # 1. Individual anonymous feedback PDF (student-facing)
 # --------------------------------------------------------------------------- #
 _REPORT_ALL = {"performance": True, "grade_adjustment": True, "dimensions": True,
                "pay_grade": True, "valued": True, "focus": True,
-               "response_quality": True, "narrative": True}
+               "response_quality": True, "narrative": True, "coaching": True}
+
+# Light tints for the report's boxes (2.25.0).
+_TINT_GREEN = HexColor("#E8F5EE")
+_TINT_AMBER = HexColor("#FDF3E2")
+_TINT_NAVY = HexColor("#EAF0F4")
+_STUDENT_NOTE = "Anonymous peer feedback — shared only with you."
+
+
+def _letter_color(letter: str):
+    first = (letter or "").strip()[:1].upper()
+    return {"A": B.GREEN, "B": B.GREEN_LIGHT, "C": B.AMBER}.get(
+        first, B.RED if first in ("D", "E", "F") else B.GREY)
+
+
+def _ring(c, cx, cy, r, frac, color, width=7):
+    """A progress ring: grey track, coloured arc clockwise from twelve o'clock."""
+    c.setLineWidth(width)
+    c.setStrokeColor(B.GREY_LIGHT)
+    c.circle(cx, cy, r, stroke=1, fill=0)
+    frac = max(0.0, min(1.0, frac))
+    if frac > 0:
+        c.setStrokeColor(color)
+        c.setLineCap(1)
+        if frac >= 0.999:
+            c.circle(cx, cy, r, stroke=1, fill=0)
+        else:
+            c.arc(cx - r, cy - r, cx + r, cy + r, startAng=90, extent=-360 * frac)
+        c.setLineCap(0)
+
+
+def _fmt(v) -> str:
+    try:
+        return f"{round(float(v), 1):g}"
+    except (TypeError, ValueError):
+        return "—"
+
+
+def _performance_text(m: StudentResult) -> str:
+    if m.no_peer_input:
+        return ("No teammate evaluated you this round, so your score is your "
+                "team's score.")
+    lead = ("Your score for this evaluation, after your teammates' view of "
+            "your contribution to the team's work was taken into account. ")
+    if m.signed_pct >= 2:
+        return lead + ("Your teammates saw your contribution as stronger than "
+                       "the team's typical level.")
+    if m.signed_pct <= -2:
+        return lead + ("Your teammates saw your contribution as below the "
+                       "team's typical level; the sections below show where "
+                       "to focus.")
+    return lead + ("Your teammates saw your contribution as in line with the "
+                   "rest of the team.")
+
+
+def _feedback_text(m: StudentResult) -> str:
+    co = m.coaching or {}
+    if co and not co.get("submitted", True):
+        return ("Points for the feedback you write about your teammates. No "
+                "evaluation was received from you this round.")
+    mx = m.response_max or 0
+    frac = (m.response_points / mx) if mx else 0.0
+    lead = ("Points for the feedback you wrote about your teammates: how "
+            "complete, specific and useful it was to them. ")
+    if frac >= 0.9:
+        tail = "Excellent: your comments give teammates something real to work with."
+    elif frac >= 0.65:
+        tail = "Good: a few changes would make it more useful (see below)."
+    elif frac >= 0.35:
+        tail = "Partly there: the suggestions below show how to make it count."
+    else:
+        tail = "Your comments gave teammates little to act on; see below for how to change that."
+    return lead + tail
+
+
+def _card(c, x, y_top, w, title, number, sub_lines, frac, color, text,
+          pill=None, measure=False, height=None):
+    """One score card. Returns its height; draws nothing when `measure`."""
+    pad = 0.16 * inch
+    r = 0.43 * inch
+    ring_h = 2 * r + 0.14 * inch
+    text_lines = simpleSplit(text, "Helvetica", 8.5, w - 2 * pad)
+    h = pad + 16 + ring_h + 6 + 11.5 * len(text_lines) + pad
+    if measure:
+        return h
+    h = max(h, height or 0)
+    c.setFillColor(HexColor("#F6F8F7"))
+    c.setStrokeColor(B.GREY_LIGHT); c.setLineWidth(1)
+    c.roundRect(x, y_top - h, w, h, 8, fill=1, stroke=1)
+    c.setFillColor(color)
+    c.roundRect(x, y_top - 5, w, 5, 2, fill=1, stroke=0)
+    c.setFillColor(B.NAVY); c.setFont("Helvetica-Bold", 11)
+    c.drawString(x + pad, y_top - pad - 9, title)
+    cy = y_top - pad - 16 - r - 0.07 * inch
+    cx = x + pad + r + 2
+    _ring(c, cx, cy, r, frac, color)
+    c.setFillColor(B.NAVY); c.setFont("Helvetica-Bold", 19)
+    c.drawCentredString(cx, cy - 6, number)
+    tx = cx + r + 0.22 * inch
+    ty = cy + 14
+    for i, line in enumerate(sub_lines):
+        c.setFont("Helvetica-Bold" if i == 0 else "Helvetica", 10 if i == 0 else 9)
+        c.setFillColor(B.NAVY if i == 0 else B.GREY)
+        c.drawString(tx, ty, line)
+        ty -= 14
+    if pill:
+        _perf_pill(c, tx, ty - 10, pill)
+    yy = y_top - pad - 16 - ring_h - 4
+    c.setFont("Helvetica", 8.5); c.setFillColor(B.NAVY)
+    for line in text_lines:
+        c.drawString(x + pad, yy, line)
+        yy -= 11.5
+    return h
+
+
+def _box(c, y, parts, fill, accent, width=None):
+    """A tinted box with a coloured left edge holding `parts` — a list of
+    (text, font, size, colour). Breaks to a new page first if it won't fit."""
+    width = width or (PAGE_W - 2 * MARGIN)
+    pad = 0.14 * inch
+    laid = []
+    for text, font, size, col in parts:
+        if text == "":
+            laid.append(("", font, size, col, 5))
+            continue
+        for line in simpleSplit(text, font, size, width - 2 * pad - 4):
+            laid.append((line, font, size, col, size + 3.5))
+    h = 2 * pad + sum(l[4] for l in laid)
+    y = _page_guard(c, y, needed=h + 6, note=_STUDENT_NOTE)
+    c.setFillColor(fill)
+    c.roundRect(MARGIN, y - h, width, h, 6, fill=1, stroke=0)
+    c.setFillColor(accent)
+    c.rect(MARGIN, y - h, 4, h, fill=1, stroke=0)
+    yy = y - pad - 9
+    for line, font, size, col, lead in laid:
+        if line:
+            c.setFont(font, size); c.setFillColor(col)
+            c.drawString(MARGIN + pad + 4, yy, line)
+        yy -= lead
+    return y - h - 10
+
+
+def _dim_row(c, y, label, peer_val, peer_letter, self_val, self_letter, show_self):
+    """One rating dimension: label · bar (teammates' average) · your own mark ·
+    letter badges."""
+    bar_x = MARGIN + 1.45 * inch
+    bar_w = 3.7 * inch
+    h = 0.17 * inch
+    c.setFont("Helvetica-Bold", 9.5); c.setFillColor(B.NAVY)
+    c.drawString(MARGIN, y + 2, label)
+    c.setFillColor(B.GREY_LIGHT)
+    c.roundRect(bar_x, y, bar_w, h, 4, fill=1, stroke=0)
+    # quarter gridlines
+    c.setStrokeColor(B.WHITE); c.setLineWidth(1)
+    for q in (0.25, 0.5, 0.75):
+        c.line(bar_x + bar_w * q, y, bar_x + bar_w * q, y + h)
+    pv = 0.0 if _is_nan(peer_val) else max(0.0, min(1.0, peer_val))
+    col = _letter_color(peer_letter) if peer_letter else B.GREEN
+    if pv > 0:
+        c.setFillColor(col)
+        c.roundRect(bar_x, y, max(bar_w * pv, 8), h, 4, fill=1, stroke=0)
+    if show_self and not _is_nan(self_val):
+        sx = bar_x + bar_w * max(0.0, min(1.0, self_val))
+        c.setFillColor(B.NAVY)
+        p = c.beginPath()
+        p.moveTo(sx, y - 1); p.lineTo(sx - 4, y - 7); p.lineTo(sx + 4, y - 7)
+        p.close()
+        c.drawPath(p, fill=1, stroke=0)
+        c.setStrokeColor(B.NAVY); c.setLineWidth(1.4)
+        c.line(sx, y - 1, sx, y + h + 2)
+    bx = bar_x + bar_w + 0.18 * inch
+    c.setFillColor(col if peer_letter else B.GREY_LIGHT)
+    c.roundRect(bx, y - 2, 0.38 * inch, h + 4, 4, fill=1, stroke=0)
+    c.setFillColor(B.WHITE if peer_letter else B.GREY); c.setFont("Helvetica-Bold", 10)
+    c.drawCentredString(bx + 0.19 * inch, y + 2, peer_letter or "—")
+    if show_self:
+        c.setFillColor(B.GREY); c.setFont("Helvetica", 9.5)
+        c.drawCentredString(bx + 0.72 * inch, y + 2, self_letter or "—")
+
+
+def _criteria_chart(c, y, criteria):
+    """What useful feedback does, one row each: label and a short description
+    on the left, a bar and a plain verdict on the right. No numbers: the
+    student sees where to improve, not the arithmetic behind the score."""
+    row = 0.33 * inch
+    y = _page_guard(c, y, needed=row * len(criteria) + 0.3 * inch,
+                    note=_STUDENT_NOTE)
+    bar_x = MARGIN + 3.55 * inch
+    bar_w = 2.35 * inch
+    for cr in criteria:
+        sc = float(cr.get("score") or 0)
+        col = B.GREEN if sc >= 0.8 else (B.AMBER if sc >= 0.4 else B.RED)
+        word = "Strong" if sc >= 0.8 else ("Partly there" if sc >= 0.4 else "Not yet")
+        c.setFont("Helvetica-Bold", 9.5); c.setFillColor(B.NAVY)
+        c.drawString(MARGIN, y + 2, cr.get("label", ""))
+        c.setFont("Helvetica", 7.5); c.setFillColor(B.GREY)
+        what = simpleSplit(cr.get("what", ""), "Helvetica", 7.5, 3.4 * inch)
+        if what:
+            c.drawString(MARGIN, y - 8, what[0])
+        c.setFillColor(B.GREY_LIGHT)
+        c.roundRect(bar_x, y - 2, bar_w, 0.14 * inch, 3, fill=1, stroke=0)
+        if sc > 0:
+            c.setFillColor(col)
+            c.roundRect(bar_x, y - 2, max(bar_w * min(1.0, sc), 6), 0.14 * inch,
+                        3, fill=1, stroke=0)
+        c.setFont("Helvetica-Bold", 8.5); c.setFillColor(col)
+        c.drawString(bar_x + bar_w + 10, y, word)
+        y -= row
+    return y - 2
+
+
+_HABITS = [
+    ("Be specific.", "Name something your teammate actually did, with an "
+                     "example, rather than \u201cgood job\u201d."),
+    ("Explain the impact.", "Say what difference it made to the team or the work."),
+    ("Suggest a next step.", "Offer one concrete thing to keep doing or try next "
+                             "time, about the behaviour, never the person."),
+]
 
 
 def build_individual_pdf(m: StudentResult, eval_no: str = "", course: str = "",
@@ -191,18 +366,68 @@ def build_individual_pdf(m: StudentResult, eval_no: str = "", course: str = "",
     route. The narrative appears *above* the raw comment bullets and never
     replaces them — a student is entitled to their teammates' actual words, and
     a summary they cannot check against the source is worth less, not more.
+
+    2.25.0: opens with two score cards — the peer performance score (the
+    student's individual score) and the peer feedback score (points for the
+    feedback they wrote) — each explained in plain words without the
+    arithmetic; and, under comprehensive scoring, closes with coaching on the
+    feedback they wrote (``m.coaching``, plus any instructor-approved AI
+    coaching in ``m.coaching["ai"]``).
     """
     rep = {**_REPORT_ALL, **(report or {})}
     buf = io.BytesIO()
     c = canvas.Canvas(buf, pagesize=letter)
     sub = f"Evaluation {eval_no}" if eval_no else ""
     y = _header(c, "Peer Feedback", sub)
+    full_w = PAGE_W - 2 * MARGIN
 
     c.setFillColor(B.NAVY); c.setFont("Helvetica-Bold", 15)
     c.drawString(MARGIN, y, m.name)
     c.setFont("Helvetica", 10); c.setFillColor(B.GREY)
     c.drawString(MARGIN, y - 16, f"Team {m.team}" + (f"  ·  {course}" if course else ""))
-    y -= 42
+    y -= 36
+
+    # ---- the two scores ---------------------------------------------------
+    cards = []
+    if rep["grade_adjustment"]:
+        ts = m.team_score or 0.0
+        diff = round(m.individual_score - ts, 1)
+        rel = ("the same as your team's score" if abs(diff) < 0.05 else
+               f"{_fmt(abs(diff))} {'above' if diff > 0 else 'below'} your team's score")
+        cards.append(dict(
+            title="Peer performance score", number=_fmt(m.individual_score),
+            sub_lines=[f"out of a team score of {_fmt(ts)}", rel],
+            frac=(m.individual_score / ts) if ts else 0.0,
+            color=(B.GREY if m.no_peer_input else
+                   B.AMBER if m.signed_pct <= -2 else B.GREEN),
+            text=_performance_text(m),
+            pill=m.performance if rep["performance"] else None))
+    mx = m.response_max or 0
+    if rep["response_quality"] and (mx or m.response_points):
+        fr = (m.response_points / mx) if mx else 0.0
+        cards.append(dict(
+            title="Peer feedback score", number=f"{m.response_points}",
+            sub_lines=[f"out of {mx} points" if mx else "points",
+                       "for the feedback you wrote"],
+            frac=fr,
+            color=B.GREEN if fr >= 0.65 else (B.AMBER if fr >= 0.35 else B.RED),
+            text=_feedback_text(m)))
+    if cards:
+        gap = 0.2 * inch
+        w = (full_w - gap) / 2
+        h = max(_card(c, 0, 0, w, measure=True, **cd) for cd in cards)
+        for i, cd in enumerate(cards):
+            _card(c, MARGIN + i * (w + gap), y, w, height=h, **cd)
+        y -= h + 0.28 * inch
+    elif rep["performance"]:
+        _perf_pill(c, MARGIN, y - 10, m.performance)
+        y -= 36
+
+    pay_shown = rep["pay_grade"] and not _is_nan(m.pay_grade)
+    if pay_shown:
+        c.setFont("Helvetica", 9.5); c.setFillColor(B.NAVY)
+        c.drawString(MARGIN, y, f"Pay grade: {m.pay_grade:.0%} of the team average*")
+        y -= 22
 
     # ---- rating meters (peer average vs self) ----
     dims = [("Team player", m.peer_vals[0], m.team_player, m.self_vals[0], m.self_team_player),
@@ -211,36 +436,32 @@ def build_individual_pdf(m: StudentResult, eval_no: str = "", course: str = "",
             ("Effect on team", m.peer_vals[3], m.effect, m.self_vals[3], m.self_effect)]
     show_self = m.self_responded
     if rep["dimensions"] and any(lbl for _, _, lbl, _, _ in dims):
+        y = _page_guard(c, y, needed=1.9 * inch, note=_STUDENT_NOTE)
         y = _section(c, y, "How your teammates rated you", B.NAVY)
         c.setFont("Helvetica", 7.5); c.setFillColor(B.GREY)
-        c.drawString(MARGIN + 1.55 * inch, y + 2, "peer average")
-        c.drawString(MARGIN + 1.55 * inch + 2.5 * inch, y + 2,
-                     "peer / self grade" if show_self else "grade")
-        y -= 8
-        for label, pv, pl, sv, sl in dims:
-            _dim_meter(c, MARGIN, y, label, pv, pl, sv, sl, show_self)
-            y -= 20
+        c.drawString(MARGIN + 1.45 * inch, y + 2, "teammates' average")
+        bx = MARGIN + 1.45 * inch + 3.7 * inch + 0.18 * inch
+        c.drawCentredString(bx + 0.19 * inch, y + 2, "peers")
         if show_self:
-            c.setFont("Helvetica-Oblique", 8); c.setFillColor(B.GREY)
-            c.drawString(MARGIN, y, "Filled bar = teammates' average · tick = your self-rating.")
-            y -= 12
-        y -= 6
-
-    # ---- performance · pay grade · grade adjustment ----
-    pay_shown = rep["pay_grade"] and not _is_nan(m.pay_grade)
-    row_used = False
-    if rep["performance"]:
-        _perf_pill(c, MARGIN, y - 4, m.performance); row_used = True
-    if pay_shown:
-        c.setFont("Helvetica", 10); c.setFillColor(B.NAVY)
-        c.drawString(MARGIN + (1.4 * inch if rep["performance"] else 0), y + 2,
-                     f"Pay grade: {m.pay_grade:.0%} of the team average*")
-        row_used = True
-    if row_used:
-        y -= 30
-    if rep["grade_adjustment"]:
-        _grade_meter(c, MARGIN, y - 6, PAGE_W - 2 * MARGIN, m.signed_pct)
-        y -= 54
+            c.drawCentredString(bx + 0.72 * inch, y + 2, "you")
+        y -= 14
+        for label, pv, pl, sv, sl in dims:
+            _dim_row(c, y, label, pv, pl, sv, sl, show_self)
+            y -= 21
+        c.setFont("Helvetica-Oblique", 8); c.setFillColor(B.GREY)
+        c.drawString(MARGIN, y + 4,
+                     "Bar = your teammates' average rating"
+                     + (" · dark marker = how you rated yourself." if show_self else "."))
+        if show_self and not _is_nan(getattr(m, "self_gap", float("nan"))):
+            from .grading import SELF_GAP_ALIGNED
+            gap_v = m.self_gap
+            if abs(gap_v) > SELF_GAP_ALIGNED:
+                c.drawString(MARGIN, y - 8,
+                             "You rated yourself noticeably "
+                             + ("higher" if gap_v > 0 else "lower")
+                             + " than your teammates did; worth reflecting on why.")
+                y -= 12
+        y -= 12
 
     # ---- instructor-approved narrative summary of the written comments ----
     if rep.get("narrative", True) and (narrative or "").strip():
@@ -269,21 +490,91 @@ def build_individual_pdf(m: StudentResult, eval_no: str = "", course: str = "",
                      "No improvement suggestions were submitted this cycle.")
         y -= 8
 
-    # ---- the feedback you gave (response quality) ----
-    if rep["response_quality"] and (not _is_nan(m.response_Q) or m.response_points):
-        y = _section(c, y, "The feedback you gave your teammates", B.NAVY)
-        qtxt = "—" if _is_nan(m.response_Q) else f"{m.response_Q:.0%}"
-        y = _wrap(c, f"Written-comment support (how well your comments back up your ratings): "
-                     f"{qtxt}   ·   Points earned for your feedback: {m.response_points}",
-                  MARGIN, y, PAGE_W - 2 * MARGIN, "Helvetica", 10, 14, B.NAVY)
-        y -= 8
+    # ---- coaching on the feedback this student wrote ----------------------
+    co = m.coaching or {}
+    if rep["coaching"] and co:
+        y = _page_guard(c, y, needed=2.2 * inch, note=_STUDENT_NOTE)
+        y = _section(c, y, "Your feedback to your teammates", B.NAVY, width=3.2 * inch)
+        y = _wrap(c, "Useful peer feedback is specific, explains its impact and "
+                     "suggests a next step. Here is how yours measured up, and "
+                     "how to make it count for more next time.",
+                  MARGIN, y, full_w, "Helvetica", 9.5, 13, B.GREY)
+        y -= 10
+        if co.get("criteria"):
+            y = _criteria_chart(c, y, co["criteria"])
+            y -= 4
+        if co.get("strengths"):
+            y = _page_guard(c, y, needed=0.9 * inch, note=_STUDENT_NOTE)
+            c.setFont("Helvetica-Bold", 10); c.setFillColor(B.GREEN)
+            c.drawString(MARGIN, y, "What you did well"); y -= 15
+            y = _bullets(c, y, co["strengths"], B.GREEN)
+            y -= 4
+        if co.get("tips"):
+            y = _page_guard(c, y, needed=0.9 * inch, note=_STUDENT_NOTE)
+            c.setFont("Helvetica-Bold", 10); c.setFillColor(B.AMBER)
+            c.drawString(MARGIN, y, "To make your feedback more useful next time")
+            y -= 15
+            for i, tip in enumerate(co["tips"], 1):
+                y = _page_guard(c, y, needed=0.4 * inch, note=_STUDENT_NOTE)
+                c.setFillColor(B.AMBER)
+                c.circle(MARGIN + 6, y + 3.5, 6.5, fill=1, stroke=0)
+                c.setFillColor(B.WHITE); c.setFont("Helvetica-Bold", 8)
+                c.drawCentredString(MARGIN + 6, y + 1, str(i))
+                y = _wrap(c, tip, MARGIN + 18, y, full_w - 18, "Helvetica", 9.5,
+                          13, B.NAVY)
+                y -= 5
+            y -= 4
+        best, weak = co.get("best"), co.get("weakest")
+        if best and best.get("quote"):
+            y = _box(c, y, [
+                ("From your own feedback: a comment that works", "Helvetica-Bold", 9.5, B.GREEN),
+                (f"\u201c{best['quote']}\u201d", "Helvetica-Oblique", 9.5, B.NAVY),
+                (best.get("why", ""), "Helvetica", 8.5, B.GREY)],
+                _TINT_GREEN, B.GREEN)
+        if weak:
+            y = _box(c, y, [
+                ("From your own feedback: one to rework"
+                 + (f" (to {weak['to']})" if weak.get("to") else ""),
+                 "Helvetica-Bold", 9.5, B.AMBER),
+                ((f"\u201c{weak['quote']}\u201d" if weak.get("quote") else
+                  "You left this one blank."), "Helvetica-Oblique", 9.5, B.NAVY),
+                ("Try this: " + weak.get("how", ""), "Helvetica", 8.5, B.NAVY)],
+                _TINT_AMBER, B.AMBER)
+        ai_text = (co.get("ai") or "").strip()
+        if ai_text:
+            y = _page_guard(c, y, needed=1.2 * inch, note=_STUDENT_NOTE)
+            c.setFont("Helvetica-Bold", 10); c.setFillColor(B.NAVY)
+            c.drawString(MARGIN, y, "Coaching on your feedback"); y -= 15
+            for para in [p.strip() for p in ai_text.split("\n") if p.strip()]:
+                y = _wrap(c, para, MARGIN, y, full_w, "Helvetica", 9.5, 13.5, B.NAVY)
+                y -= 6
+            y = _wrap(c, "Written from your own comments and reviewed by your "
+                         "instructor before release.", MARGIN, y, full_w,
+                      "Helvetica-Oblique", 8, 11, B.GREY)
+            y -= 10
+        model = co.get("model")
+        if model:
+            parts = [(model.get("title", ""), "Helvetica-Bold", 9.5, B.NAVY)]
+            for head, what in model.get("lines", []):
+                parts.append((f"{head}  {what}", "Helvetica", 9, B.NAVY))
+            if model.get("example"):
+                parts.append(("", "Helvetica", 4, B.NAVY))
+                parts.append(("For example: " + model["example"],
+                              "Helvetica-Oblique", 8.5, B.GREY))
+            y = _box(c, y, parts, _TINT_NAVY, B.NAVY)
+    elif rep["response_quality"] and (m.response_max or m.response_points):
+        parts = [("Making your feedback count", "Helvetica-Bold", 9.5, B.NAVY)]
+        for head, what in _HABITS:
+            parts.append((f"{head}  {what}", "Helvetica", 9, B.NAVY))
+        y = _box(c, y, parts, _TINT_NAVY, B.NAVY)
 
     if pay_shown:
+        y = _page_guard(c, y, needed=0.5 * inch, note=_STUDENT_NOTE)
         c.setFillColor(B.GREY); c.setFont("Helvetica-Oblique", 8)
         c.drawString(MARGIN, MARGIN + 0.15 * inch,
                      "* Pay grade shows your average received allocation vs the team average; "
                      "100% = an even share.")
-    _footer(c, "Anonymous peer feedback — shared only with you.")
+    _footer(c, _STUDENT_NOTE)
     c.showPage(); c.save()
     return buf.getvalue()
 

@@ -97,9 +97,16 @@ class GradeSettings:
     adjustment_source: str = "allocation"
     normalize_raters: bool = False   # z-score each evaluator (corrects for leniency)
     # How the feedback each student WROTE is scored (their Response Pts):
-    #   rough   — four tiers, 0 / 5 / 7 / 10 (see `rough_response`); default
-    #   quality — continuous, from how substantive and specific each comment
-    #             is (comments.score_comment), averaged over their teammates
+    #   rough         — four tiers, 0 / 50 / 70 / 100% of the points (see
+    #                   `rough_response`); default
+    #   quality       — continuous, from how substantive and specific each
+    #                   comment is (comments.score_comment), averaged over
+    #                   their teammates
+    #   comprehensive — scored against the instructor's feedback guides
+    #                   (specific, impact, next step, balanced, respectful,
+    #                   every teammate), with coaching on the student's own
+    #                   comments in their report (feedback_coach, 2.25.0)
+    # All three are scored out of `max_comment_points`, which the instructor sets.
     response_scoring: str = "rough"
     # Shrink each adjustment by the student's agreement (A) and comment
     # support (Q) weights. Off by default since 2.22.0: both are measured per
@@ -131,7 +138,7 @@ def settings_from(data) -> "GradeSettings":
 
 
 # --------------------------------------------------------------------------- #
-# Rough response scoring — 0 / 5 / 7 / 10
+# Rough response scoring — 0 / 50 / 70 / 100% of the instructor's points
 # --------------------------------------------------------------------------- #
 # The instructor's rubric for the feedback a student wrote:
 #
@@ -414,6 +421,10 @@ class StudentResult:
     response_Q: float = float("nan")        # comment-support of the feedback they gave
     response_points: int = 0                # points earned for their response quality
     response_note: str = ""                 # why (rough scoring), for the instructor
+    # Comprehensive scoring: per-criterion results, strengths, tips and the
+    # student's own comments as examples (feedback_coach.analyse).
+    coaching: Optional[dict] = None
+    response_max: int = 0                   # the points feedback is scored out of
     # ---- how the adjustment was reached (instructor report) ----
     team_avg_received: float = float("nan")   # team's average $ received
     raw_pct: float = float("nan")              # before caps and rounding, % of team score
@@ -631,6 +642,11 @@ def compute(
             _rv = ([_num(r.get(f"r{d}")) for d in range(4)] if has_ratings else [])
             _rv = [v for v in _rv if v is not None]
             given_by.setdefault(e, []).append({
+                "name": str(r.get("evaluatee") or ""),
+                "contribution": (str(r.get("contribution_text") or "").strip()
+                                 if has_texts else ""),
+                "improve": (str(r.get("improve_text") or "").strip()
+                            if has_texts else ""),
                 "comment": str(r.get("public_comment") or "").strip(),
                 "points": _num(r.get("points")),
                 "rating": (sum(_rv) / len(_rv)) if _rv else None,
@@ -895,7 +911,16 @@ def compute(
                 rq, rpts = float("nan"), 0
             response_Q = rq
             rnote = ""
-            if settings.response_scoring == "rough":
+            coaching = None
+            if settings.response_scoring == "comprehensive":
+                from . import feedback_coach
+                rpts, coaching = feedback_coach.analyse(
+                    given_by.get(k, []), others_written, expected_share,
+                    settings.max_comment_points)
+                rnote = (f"comprehensive — {coaching['fraction']:.0%} of the "
+                         f"feedback criteria met" if coaching.get("submitted")
+                         else "comprehensive — no submission")
+            elif settings.response_scoring == "rough":
                 tier, rnote = rough_response(given_by.get(k, []),
                                              others_written, expected_share)
                 rpts = int(round(ROUGH_TIERS[tier] * settings.max_comment_points))
@@ -923,7 +948,8 @@ def compute(
                 confidential_comments=conf.get(k, []),
                 received_breakdown=[round(x, 1) for x in rec],
                 response_Q=(round(response_Q, 3) if not math.isnan(response_Q) else float("nan")),
-                response_points=rpts, response_note=rnote,
+                response_points=rpts, response_note=rnote, coaching=coaching,
+                response_max=int(settings.max_comment_points),
                 team_avg_received=(round(team_avg, 2) if received_avgs else float("nan")),
                 raw_pct=round(raw_pct, 2), capped_pct=round(capped_pct, 2),
                 weights_applied=bool(settings.use_confidence_weights)))
@@ -1444,11 +1470,14 @@ COLUMN_HELP: Dict[str, str] = {
                     "tab. With quality scoring, averaged over every teammate "
                     "they were asked about, so skipping three and writing one "
                     "good comment does not score full marks. With rough "
-                    "scoring, one of four tiers: 0 no submission, 5 very "
-                    "little feedback and little distinction between "
-                    "teammates, 7 some feedback but not constructive, 10 "
-                    "constructive. This is the only column about their own "
-                    "effort as an evaluator.",
+                    "scoring, one of four tiers: 0 no submission, about 50% "
+                    "very little feedback and little distinction between "
+                    "teammates, about 70% some feedback but not constructive, "
+                    "100% constructive. With comprehensive scoring, from how "
+                    "well their comments follow good-feedback practice "
+                    "(every teammate, specific, impact, next step, balanced, "
+                    "respectful, telling teammates apart). This is the only "
+                    "column about their own effort as an evaluator.",
     "Review": "Reasons to look at this student's adjustment again: out of "
               "order with a teammate, raters who disagreed, one rater whose "
               "allocation alone decides the grade, a single rater, the deduction cap, a large "

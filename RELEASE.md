@@ -8,7 +8,7 @@ opinion.
 
 ```bash
 python3 -m pip install -r requirements.txt -r requirements-dev.txt
-python3 -m pytest tests/ -q          # expect: 513 passed
+python3 -m pytest tests/ -q          # expect: 535 passed
 python3 qa_regression.py             # expect: 95/95 checks passed
 python3 selfcheck.py                 # expect: exit 0 on a configured install
 ```
@@ -53,6 +53,8 @@ environment and a clean install of `requirements.txt` (which pulled Streamlit
 | `tests/test_accounts_and_reports.py` | instructor accounts (sign-in, wrong and short passwords, reset, deactivate, remove, reserved names, salted hashes, no published default password), the team and comparison PDFs, and that the setup screen can never hand out a replacement encryption key |
 | `tests/_save_after_edit_app.py` | through the real file uploader: that once a spreadsheet is saved it leaves the uploader, so saving again keeps every move, addition and removal made under 👥 Teams; and that a new survey starts with an empty uploader |
 | `tests/_compare_app.py` | the Compare tab with three real rounds — a student who changes team, one who joins late, one written "Last, First" — and that the comparison is built once, not on every click |
+| `tests/test_feedback_coaching.py` | comprehensive feedback scoring (good, vague, copy-pasted, judgemental and missing feedback), that every method scores out of the instructor's points, the redesigned student report (both score cards, no arithmetic, the coaching section and its toggle), and AI coaching: only approved, current drafts print; the model sees only the student's own comments with names removed; stored encrypted and deleted with the survey |
+| `tests/_coaching_app.py` | the scoring dropdown, the coaching panel, the team contribution preview, and AI coaching drafted (model stood in), approved and carried onto the results, in the real app |
 | `tests/_rerun_cost.py` | what one rerun costs in storage round trips, with a 40-student section loaded — the number that decides whether the app feels fast on a cloud store, and the one a local timing cannot see |
 
 ## 1a. Performance, measured rather than felt
@@ -81,6 +83,7 @@ feel slow again, run this first.
 | Results table, column help, previews | `test_results_reports.py`, `_results_tab_app.py` |
 | Instructor summary, confidential, student, team, comparison PDFs | `test_results_reports.py`, `test_accounts_and_reports.py`, `qa_regression.py` |
 | AI feedback writer | `test_feedback_ai.py`, `qa_regression.py` |
+| Feedback scoring and coaching, student report, team sheet preview | `test_feedback_coaching.py`, `_coaching_app.py` |
 | Email: editor, previews, every delivery method | `test_email_editor.py`, `_email_editor_app.py`, `test_delivery_and_clock.py`, matrix (every method on every panel) |
 | Compare | `_compare_app.py`, `test_accounts_and_reports.py` |
 | Vault save / resume | `qa_regression.py` |

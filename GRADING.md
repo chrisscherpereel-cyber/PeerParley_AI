@@ -123,8 +123,9 @@ dampened for a reason outside the student's control.
 
 ## 5. Feedback points (response quality)
 Points for the feedback a student **wrote** about their teammates (default
-max **10**), separate from the grade adjustment. Two methods, chosen on the
-*Grading rules* tab:
+max **10** — the instructor sets the number, and every method scores out of
+it), separate from the grade adjustment. Three methods, chosen from the
+dropdown on the *Grading rules* tab:
 
 - **Quality** — the same comment scorer, applied to what the
   student wrote: `points = round(Q_author × max_points)`, averaged over every
@@ -138,7 +139,32 @@ max **10**), separate from the grade adjustment. Two methods, chosen on the
   | **7** | some feedback — more writing than that, or numbers that clearly told teammates apart — but not constructive |
   | **10** | constructive: a specific, substantive comment (comment score ≥ 0.6) for at least half of their teammates |
 
+  At other maximums the tiers are 0 / 50% / 70% / 100% of it, rounded.
   Each student's tier and the reason for it are shown on their report panel.
+- **Comprehensive** *(2.25.0)* — scored against the practice in the feedback
+  guides the course uses (Boud, *Giving and Receiving Feedback*; CORBS and
+  Plus/Delta from collaborative-practice guides; *I Like / I Wish / What If*
+  from Intentional Teamwork). Seven qualities, each 0–1, weighted:
+
+  | quality | weight | what counts |
+  |---|---|---|
+  | Every teammate | 15% | a real comment (4+ words) for each teammate; near-identical comments pasted for several count once |
+  | Specific | 25% | names something concrete the teammate did (comment score ≥ 0.55 or 2+ concrete terms) |
+  | Impact | 15% | says what difference it made ("so…", "which helped…", "because…") |
+  | Next step | 20% | an actionable suggestion (the improvement box, or "next time", "could you", "try"…) |
+  | Balanced | 10% | strengths as well as what could change, across their comments |
+  | Owned & respectful | 10% | no verdicts on the person ("lazy", "never did…"); credit for "I noticed / I felt" |
+  | Tells teammates apart | 5% | their numbers are not the same for everyone |
+
+  `points = round(weighted total × max_points)`. Each student's report shows
+  the qualities as bars with *Strong / Partly there / Not yet* — never the
+  weights or numbers — what they did well, up to five tips, their best and
+  weakest comment quoted with how to rework it, and an I Like / I Wish /
+  What If model with an example. With the AI feedback writer on, the
+  instructor can also have it draft a personal paragraph of coaching from the
+  student's own comments (teammates' names removed; never comments about the
+  student, scores or confidential notes), edit it and approve it on the
+  Results tab; only approved coaching is printed.
 
 ## 5a. How each adjustment was reached, and what to review
 The instructor summary PDF has two pages for this, and the Results tab shows

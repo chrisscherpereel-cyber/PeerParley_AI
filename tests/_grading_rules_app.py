@@ -118,9 +118,11 @@ def main(workdir: str) -> int:
           .increase_rounding_mode == "up")
 
     # ---- change a rule in Eval 1: quality scoring ------------------------
-    radio = next(r for r in app.radio
-                 if "score the feedback" in str(r.label))
-    radio.set_value("quality").run()
+    # A dropdown since 2.25.0 (rough / quality / comprehensive).
+    pick = next(r for r in app.selectbox
+                if "score the feedback" in str(r.label))
+    pick.set_value(next(o for o in pick.options
+                        if str(o).startswith("Quality"))).run()
     check("the change applies", app.session_state["settings"].response_scoring
           == "quality")
     stored = survey.load_grading(vault, s1)
